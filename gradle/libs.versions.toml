@@ -10,9 +10,10 @@ androidx-viewpager2 = "1.1.0"
 androidx-customview = "1.2.0"
 androidx-dynamicanimation = "1.0.0"
 androidx-webkit = "1.17.1"
-# GeckoView resolves to the newest 160.0.x build on every build (dynamic version);
-# bump the minor manually when a new GeckoView minor line needs verifying.
-geckoview = "160.0.+"
+# GeckoView resolves to the newest published build on every build (dynamic version).
+# A major GeckoView bump may carry breaking API changes; if the build ever fails
+# after such a release, pin or adapt to the new API.
+geckoview = "+"
 androidx-biometric = "1.1.0"
 
 okhttp = "5.5.0"
