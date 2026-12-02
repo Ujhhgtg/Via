@@ -142,7 +142,7 @@ class SettingsController(
 
     private fun editHomepage() {
         ViaDialog(activity).title(R.string.title_custom_homepage)
-            .input(preferences.home.takeUnless { it.startsWith("about:") } ?: "https://m.baidu.com/?tn=&from=1022560v", getString(R.string.title_custom_homepage), 3)
+            .input(preferences.home.takeUnless { it.startsWith("about:") } ?: "https://m.baidu.com/", getString(R.string.title_custom_homepage), 3)
             .positive(android.R.string.ok) { _, result ->
                 val raw = result.edit?.firstOrNull()?.trim().orEmpty()
                 val normalized = dev.ujhhgtg.via.browser.UrlResolver.normalizeInput(raw, null)
