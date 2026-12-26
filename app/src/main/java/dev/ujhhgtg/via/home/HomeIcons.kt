@@ -79,11 +79,12 @@ object HomeIcons {
             Bitmap.createBitmap(source, 0, 0, width, height, matrix, true)
         } else source
         val outputSize = if (scale < 1f) size else cropSize
+        val corner = radius.toFloat() * outputSize / size
         val output = createBitmap(outputSize, outputSize)
         val canvas = Canvas(output)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         canvas.drawColor(0)
-        canvas.drawRoundRect(RectF(0f, 0f, outputSize.toFloat(), outputSize.toFloat()), radius.toFloat(), radius.toFloat(), paint)
+        canvas.drawRoundRect(RectF(0f, 0f, outputSize.toFloat(), outputSize.toFloat()), corner, corner, paint)
         paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
         canvas.drawBitmap(bitmap, outputSize / 2f - width * scale / 2f, outputSize / 2f - height * scale / 2f, paint)
         canvas.save()
