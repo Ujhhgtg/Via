@@ -230,6 +230,7 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
     private var appliedLanguage: String? = null
     private lateinit var behavior: BehaviorPreferences
     private val worker = Executors.newSingleThreadExecutor()
+    private var pendingSessionPersist: java.util.concurrent.Future<*>? = null
     private var pendingRequest = 0
     private val activityResult = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         menuSettings?.onActivityResult(pendingRequest, result.resultCode, result.data)
@@ -955,12 +956,17 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
         restoring = true
         val savedTabs = restoredTabsState(state)
         if (savedTabs != null) tabs.restoreState(savedTabs)
+        val restoreAfterUpdate = !customMode && dev.ujhhgtg.via.browser.UpdateRelaunchRecovery.consumeShouldRestore(
+            host,
+            preferences,
+            isIncognito = privacyPolicy.enabled,
+        )
         val incoming = BrowserIntentRouter { preferences.effectiveSearchUrl() }.resolve(host.intent, host.referrer, host.packageName)
         var askToRestore = emptyList<SessionTab>()
         if (tabs.size == 0 && !customMode) {
             val stored = sessions.listOpen()
             val hasRestorablePage = stored.any { isRestorableSessionUrl(it.url) }
-            if (preferences.restoreClosedTabs == 1 && hasRestorablePage) restoreSession(stored)
+            if ((restoreAfterUpdate || preferences.restoreClosedTabs == 1) && hasRestorablePage) restoreSession(stored)
             else if (preferences.restoreClosedTabs == 2 && hasRestorablePage) askToRestore = stored
         }
         // ua.Z0 concatenates session and launch pages; a default home exists only if neither emitted a page.
@@ -989,7 +995,7 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
 
     private fun persistRestorableSessions() {
         val snapshot = tabs.captureSessionSnapshot()
-        worker.execute { sessions.replaceOpen(snapshot.writeFiles()) }
+        pendingSessionPersist = worker.submit { sessions.replaceOpen(snapshot.writeFiles()) }
     }
 
     private fun isRestorableSessionUrl(url: String?): Boolean = dev.ujhhgtg.via.browser.SessionState.acceptsUrl(host, url)
@@ -3683,9 +3689,23 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
         GeneratedDocumentState.flush(preferences)
         if (::tabs.isInitialized) tabs.flushFilterStatistics()
         downloadFeedback?.stop()
-        if (::tabs.isInitialized) { tabs.pause(); if (!customMode) persistRestorableSessions() }
+        if (::tabs.isInitialized) {
+            tabs.pause()
+            if (!customMode) {
+                dev.ujhhgtg.via.browser.UpdateRelaunchRecovery.recordForegroundPaused(preferences, host.isFinishing)
+                persistRestorableSessions()
+            }
+        }
         clearExternalIntentOrigin()
         super.onPause()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // Wait briefly for the session snapshot started in onPause so seamless app/WebView
+        // updates do not kill the process mid-write before the open tabs hit disk.
+        runCatching { pendingSessionPersist?.get(500L, java.util.concurrent.TimeUnit.MILLISECONDS) }
+        pendingSessionPersist = null
     }
 
     override fun onResume() {
