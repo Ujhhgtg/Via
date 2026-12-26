@@ -38,7 +38,7 @@ class HomeDocument(private val context: Context, private val preferences: Browse
         val bookmarkTitle = escape(context.getString(R.string.action_bookmarks))
         val searchTitle = escape(context.getString(R.string.search_hint))
         val html = buildString {
-            append("<!DOCTYPE html><html><head><meta content=\"text/html; charset=utf-8\" http-equiv=\"Content-Type\"/><meta name=\"color-scheme\" content=\"light dark\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1, user-scalable=no, minimal-ui\"><title>$title</title><link rel=\"stylesheet\" href=\"${css.absolutePath}\"></head>")
+            append("<!DOCTYPE html><html><head><meta content=\"text/html; charset=utf-8\" http-equiv=\"Content-Type\"/><meta name=\"color-scheme\" content=\"light dark\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1, user-scalable=no, minimal-ui, viewport-fit=cover\"><title>$title</title><link rel=\"stylesheet\" href=\"${css.absolutePath}\"></head>")
             append("<body>")
             // The native image is center-cropped to the whole window, status bar included. Gecko exposes the
             // view's screen offset, so the layer is placed over the full screen and cover crops it the same way;

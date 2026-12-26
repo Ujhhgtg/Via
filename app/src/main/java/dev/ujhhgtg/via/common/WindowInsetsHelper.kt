@@ -186,6 +186,19 @@ object WindowInsetsHelper {
         return true
     }
 
+    /** Applies status/navigation bar icon contrast for edge-to-edge themed app pages. */
+    fun applySystemBarIcons(context: Context, lightStatus: Boolean, lightNavigation: Boolean = lightStatus) {
+        val lightStatusApplied = setLightStatusBar(context, lightStatus)
+        val lightNavApplied = setLightNavigationBar(context, lightNavigation)
+        val window = window(context) ?: return
+        window.statusBarColor = if (lightStatus && !lightStatusApplied) android.graphics.Color.argb(51, 0, 0, 0) else 0
+        val nav = if (lightNavigation && !lightNavApplied) android.graphics.Color.argb(51, 0, 0, 0) else 0
+        window.navigationBarColor = nav
+        window.navigationBarDividerColor = nav
+    }
+
+    fun applyThemeBars(context: Context, dark: Boolean) = applySystemBarIcons(context, !dark, !dark)
+
     fun readRoundedCorners(insets: WindowInsetsCompat?) {
         if (Build.VERSION.SDK_INT < 31) return
         val platform = insets?.toWindowInsets() ?: return

@@ -47,7 +47,6 @@ object SkinIconKeys {
         R.drawable.nut -> "ic_menu_settings"
         R.drawable.open_in_new -> "ic_open_external"
         R.drawable.panel_list -> "ic_menu_reader"
-        R.drawable.password_dialog_key -> "ic_passwords"
         R.drawable.password_eye_off -> "ic_eye_off"
         R.drawable.password_eye_on -> "ic_eye_on"
         R.drawable.pencil -> "ic_menu_mark"

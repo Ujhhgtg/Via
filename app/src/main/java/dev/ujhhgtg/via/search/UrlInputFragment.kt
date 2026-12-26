@@ -67,6 +67,7 @@ class UrlInputFragment : Fragment() {
     private lateinit var adapter: SuggestionAdapter
     private val rows = mutableListOf<SearchSuggestion>()
     private var baseline = ""
+    private var tabId = -1L
     private var changed = false
     private var activeEngine = 0
     private var generation = 0
@@ -76,9 +77,13 @@ class UrlInputFragment : Fragment() {
     private val onTop get() = (arguments?.getInt("uiflags") ?: 0) and 1 != 0
     private val rounded get() = (arguments?.getInt("uiflags") ?: 0) and 4 != 0
     private var back: OnBackPressedCallback? = null
+    private var savedBarAppearance: IntArray? = null
     private val childLifecycle = object : FragmentManager.FragmentLifecycleCallbacks() {
         override fun onFragmentDestroyed(manager: FragmentManager, fragment: Fragment) {
-            if (fragment is ExpandedUrlInputFragment && view != null) root.descendantFocusability = ViewGroup.FOCUS_BEFORE_DESCENDANTS
+            if (fragment is ExpandedUrlInputFragment && view != null) {
+                root.descendantFocusability = ViewGroup.FOCUS_BEFORE_DESCENDANTS
+                applyBarAppearance(arguments ?: Bundle())
+            }
         }
     }
 
@@ -146,6 +151,7 @@ class UrlInputFragment : Fragment() {
         adapter = SuggestionAdapter(rows, onTop, ::select, ::fill, ::longClick)
         list.adapter = adapter
         val args = arguments ?: Bundle()
+        tabId = args.getLong("tab_id", -1L)
         val initialEngine = args.getInt("search_engine")
         if (initialEngine != 0 && initialEngine != preferences.searchMode) activateEngine(initialEngine)
         baseline = when {
@@ -156,7 +162,10 @@ class UrlInputFragment : Fragment() {
                 else UrlInputText.extractSearch(url, preferences.effectiveSearchUrl()) ?: UrlInputText.display(url)
             }
         }
-        val draft = TransientState.get("URL_INPUT_CACHE")?.takeIf { it.getString("url").isNullOrEmpty() && baseline.isEmpty() || it.getString("url") == baseline }
+        val draft = TransientState.get("URL_INPUT_CACHE")?.takeIf {
+            it.getLong("tab_id", -1L) == tabId &&
+                (it.getString("url").isNullOrEmpty() && baseline.isEmpty() || it.getString("url") == baseline)
+        }
         if (draft != null) activateEngine(draft.getInt("active_search_engine"))
         if (args.getBoolean("incognito")) editor.imeOptions = editor.imeOptions or 17301504
         editor.setText(state?.getString("text") ?: draft?.getString("title")?.takeIf(String::isNotEmpty) ?: baseline)
@@ -200,6 +209,8 @@ class UrlInputFragment : Fragment() {
             parentFragmentManager.clearFragmentResult("resultUrl")
         }
         style(args)
+        savedBarAppearance = WindowInsetsHelper.saveBarAppearance(requireContext())
+        applyBarAppearance(args)
         applyInsets()
         editor.post(::showKeyboard)
         bindSuggestions()
@@ -290,17 +301,22 @@ class UrlInputFragment : Fragment() {
     }
     private fun emitEngine(id: Int, query: String) {
         hideKeyboard(); parentFragmentManager.popBackStack()
-        parentFragmentManager.setFragmentResult("input", Bundle().apply { putInt("input_action", 2); putInt("input_engine", id); putString("input_query", query); putString("input", query) })
+        parentFragmentManager.setFragmentResult("input", Bundle().apply {
+            putInt("input_action", 2); putInt("input_engine", id); putString("input_query", query)
+            putString("input", query); putLong("tab_id", tabId)
+        })
     }
     private fun emitInput(input: String) {
         hideKeyboard(); parentFragmentManager.popBackStack()
-        if (changed || baseline != input) parentFragmentManager.setFragmentResult("input", Bundle().apply { putString("input", input) })
+        if (input.isNotEmpty() || changed) parentFragmentManager.setFragmentResult("input", Bundle().apply {
+            putString("input", input); putLong("tab_id", tabId)
+        })
     }
     private fun dismissKeepingDraft() {
         val value = editor.text.toString()
         if (value.isEmpty() || value == baseline) TransientState.remove("URL_INPUT_CACHE")
         else TransientState.builder().name("URL_INPUT_CACHE").expiresAfter(180)
-            .putString("url", baseline).putString("title", value).putInt("active_search_engine", activeEngine).save()
+            .putLong("tab_id", tabId).putString("url", baseline).putString("title", value).putInt("active_search_engine", activeEngine).save()
         parentFragmentManager.popBackStack()
     }
     private fun expandEditor() {
@@ -368,18 +384,33 @@ class UrlInputFragment : Fragment() {
             insets
         }
     }
+    private fun applyBarAppearance(args: Bundle) {
+        val ctx = context ?: return
+        if (onTop && !rounded) {
+            val light = if (args.getInt("uiflags") and 2 != 0) {
+                val bg = args.getInt("bg")
+                Color.red(bg) * .299 + Color.green(bg) * .587 + Color.blue(bg) * .114 >= 192
+            } else !preferences.isNightMode
+            WindowInsetsHelper.applySystemBarIcons(ctx, lightStatus = light, lightNavigation = !preferences.isNightMode)
+        }
+    }
     override fun onPause() { hideKeyboard(); super.onPause() }
     override fun onSaveInstanceState(out: Bundle) { if (::editor.isInitialized) { out.putString("text", editor.text.toString()); out.putInt("activeEngine", activeEngine) }; super.onSaveInstanceState(out) }
-    override fun onDestroyView() { parentFragmentManager.unregisterFragmentLifecycleCallbacks(childLifecycle); back = null; super.onDestroyView() }
+    override fun onDestroyView() {
+        context?.let { WindowInsetsHelper.restoreBarAppearance(it, savedBarAppearance) }
+        savedBarAppearance = null
+        parentFragmentManager.unregisterFragmentLifecycleCallbacks(childLifecycle); back = null; super.onDestroyView()
+    }
     override fun onDestroy() { database.close(); super.onDestroy() }
 
     companion object {
         fun newInstance(title: String? = null, url: String? = null, keyword: String? = null, searchEngine: Int = 0,
                         top: Boolean = true, colored: Boolean = false, background: Int = 0, rounded: Boolean = false,
-                        incognito: Boolean = false, tabs: List<SearchTab> = emptyList()) = UrlInputFragment().apply {
+                        incognito: Boolean = false, tabs: List<SearchTab> = emptyList(), tabId: Long = -1L) = UrlInputFragment().apply {
             arguments = Bundle().apply {
                 putInt("uiflags", (if (top) 1 else 0) or (if (colored) 2 else 0) or (if (rounded) 4 else 0))
                 putString("title", title); putString("url", url); putString("keyword", keyword); putInt("search_engine", searchEngine); putInt("bg", background); putBoolean("incognito", incognito)
+                putLong("tab_id", tabId)
                 putParcelableArrayList("tabs", ArrayList(tabs.map { tab -> Bundle().apply { putLong("id", tab.id); putString("url", tab.url); putString("title", tab.title) } }))
             }
         }

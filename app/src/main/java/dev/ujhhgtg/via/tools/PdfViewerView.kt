@@ -32,6 +32,7 @@ class PdfViewerView(context: Context, private val onClose: () -> Unit = {}) : Fr
     private val hide = Runnable { counter.animate().alpha(0f).setDuration(220).start() }
 
     init {
+        setBackgroundColor(dev.ujhhgtg.via.settings.settingsColor(context, R.attr.viaBackgroundColor, android.graphics.Color.WHITE))
         val root = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         val toolbar = SettingsToolbar(context) { onClose() }
         title = toolbar.titleView

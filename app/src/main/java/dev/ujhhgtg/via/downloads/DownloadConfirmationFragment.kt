@@ -3,6 +3,7 @@ package dev.ujhhgtg.via.downloads
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
@@ -35,6 +36,7 @@ class DownloadConfirmationFragment : ViaDialogFragment() {
     private lateinit var filename: EditText
     private lateinit var size: TextView
     private lateinit var copy: TextView
+    private lateinit var share: TextView
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
@@ -82,6 +84,12 @@ class DownloadConfirmationFragment : ViaDialogFragment() {
             (requireContext().getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText(null, request.url))
             ViaToast.show(requireContext(), R.string.toast_copy_url_successful); dismiss()
         } }
+        share = view.findViewById<TextView>(R.id.download_confirmation_share).apply { setOnClickListener {
+            runCatching {
+                startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, request.url), getString(R.string.action_share)))
+            }
+            dismiss()
+        } }
         view.findViewById<View>(R.id.download_confirmation_cancel).setOnClickListener { dismiss() }
         view.findViewById<View>(R.id.download_confirmation_ok).setOnClickListener {
             val name = filename.text.toString().trim()
@@ -101,11 +109,16 @@ class DownloadConfirmationFragment : ViaDialogFragment() {
         }
         refreshSize()
         if (URLUtil.isNetworkUrl(request.url) && length <= 0 && request.streamId == null) probe()
-        else if (data && length <= 0) { length = DownloadDataUrl.estimatedSize(request.url); copy.visibility = if (length > 1_019_904) View.GONE else View.VISIBLE; refreshSize() }
+        else if (data && length <= 0) { length = DownloadDataUrl.estimatedSize(request.url); setLinkActionsVisibility(length <= 1_019_904); refreshSize() }
     }
 
     override fun onStart() { super.onStart(); dialog?.setCanceledOnTouchOutside(false) }
     private fun refreshSize() { size.text = getString(R.string.file_size, DownloadPresentation.size(length)) }
+    private fun setLinkActionsVisibility(visible: Boolean) {
+        val visibility = if (visible) View.VISIBLE else View.GONE
+        copy.visibility = visibility
+        share.visibility = visibility
+    }
     private fun probe() {
         LocalNetworkAccess.check(requireContext(), request.url) { allowed ->
             if (allowed && isAdded && view != null) probePermitted()
@@ -138,7 +151,7 @@ class DownloadConfirmationFragment : ViaDialogFragment() {
                     filename.setText(request.fileName)
                     if (filename.hasFocus()) { filename.clearFocus(); filename.requestFocus() }
                 }
-                refreshSize(); copy.visibility = if (length > 64_198_568) View.GONE else View.VISIBLE
+                refreshSize(); setLinkActionsVisibility(length <= 64_198_568)
             }
         })
     }

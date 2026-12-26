@@ -119,9 +119,12 @@ class HomeCustomizationView(
         root.addView(content, LinearLayout.LayoutParams(-1, 0, 1f))
         addView(root, LayoutParams(-1, -1))
         WindowInsetsHelper.apply(root, null, tabs)
-        WindowInsetsHelper.setLightStatusBar(context, false)
-        WindowInsetsHelper.setLightNavigationBar(context, HomeDesign.isLight(surface()))
+        applyBarAppearance()
         refreshPreview(backgroundChanged = true)
+    }
+
+    fun applyBarAppearance() {
+        WindowInsetsHelper.applySystemBarIcons(context, lightStatus = false, lightNavigation = HomeDesign.isLight(surface()))
     }
 
     @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")

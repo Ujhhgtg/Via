@@ -32,16 +32,24 @@ internal class RequestInterceptor(
      * [request] builds the filter request lazily, since most requests never reach the filter.
      * [rangeFromStart] marks a media range request beginning at byte 0.
      */
-    fun intercept(url: String, topUrl: String?, rangeFromStart: Boolean, request: () -> FilterRequest): InterceptDecision {
+    fun intercept(
+        url: String,
+        topUrl: String?,
+        rangeFromStart: Boolean,
+        isMainFrame: Boolean = false,
+        request: () -> FilterRequest,
+    ): InterceptDecision {
         val intercepted = injectedResource(url) ?: localFileResponse(url)
-        val blocked = intercepted == null && filteringEnabled(topUrl) && !url.startsWith("file://", true) &&
+        val effectiveTop = if (isMainFrame) url else topUrl
+        val isTopDocument = isMainFrame || topUrl == null || url == topUrl
+        val blocked = intercepted == null && filteringEnabled(effectiveTop) && !url.startsWith("file://", true) &&
             filterEngine?.shouldBlock(request()) == true
         // ua.U1 counts matched requests before E0 checks the session's continue-loading hosts.
         if (blocked) onRequestBlocked(url)
         // ua.E0 consults ua.q only for the top URL, after the filter has matched; subresources still block normally.
-        val bypass = blocked && (topUrl == null || url == topUrl) && allowBlockedPage(url)
+        val bypass = blocked && isTopDocument && allowBlockedPage(url)
         val decision = intercepted ?: if (blocked && !bypass) {
-            if (topUrl == null || url == topUrl) blockedPage(url) else blockedResource(url)
+            if (isTopDocument) blockedPage(url) else blockedResource(url)
         } else InterceptDecision.Allow
         // e8.j.F records the result of the entire interception chain, including
         // virtual resources, and excludes only generated documents/blocker.css.

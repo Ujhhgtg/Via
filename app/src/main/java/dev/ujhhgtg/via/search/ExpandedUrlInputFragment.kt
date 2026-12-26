@@ -29,6 +29,7 @@ import dev.ujhhgtg.via.ui.dp
 class ExpandedUrlInputFragment : Fragment() {
     private lateinit var input: EditText
     private lateinit var controls: LinearLayout
+    private var savedBarAppearance: IntArray? = null
     private fun dp(value: Int) = requireContext().dp(value.toFloat())
     private fun color(attribute: Int): Int = requireContext().obtainStyledAttributes(intArrayOf(attribute)).let { values -> try { values.getColor(0, 0) } finally { values.recycle() } }
     private fun icon(resource: Int, label: Int, action: () -> Unit) = ImageView(requireContext()).apply {
@@ -74,6 +75,8 @@ class ExpandedUrlInputFragment : Fragment() {
         input.setOnEditorActionListener { _, action, event -> if (action == 2 && event == null) { deliver(true); true } else false }
         input.post { if (input.requestFocus()) (input.context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(input, InputMethodManager.SHOW_IMPLICIT) }
         WindowInsetsHelper.apply(view)
+        savedBarAppearance = WindowInsetsHelper.saveBarAppearance(requireContext())
+        WindowInsetsHelper.applyThemeBars(requireContext(), BrowserPreferences(requireContext()).isNightMode)
         ViewCompat.setWindowInsetsAnimationCallback(controls, object : WindowInsetsAnimationCompat.Callback(DISPATCH_MODE_STOP) {
             private var start = 0f
             private var end = 0f
@@ -100,6 +103,11 @@ class ExpandedUrlInputFragment : Fragment() {
         parentFragmentManager.popBackStack()
     }
     override fun onSaveInstanceState(out: Bundle) { out.putString("text", input.text.toString()); out.putIntArray("selection", intArrayOf(input.selectionStart, input.selectionEnd)); super.onSaveInstanceState(out) }
+    override fun onDestroyView() {
+        context?.let { WindowInsetsHelper.restoreBarAppearance(it, savedBarAppearance) }
+        savedBarAppearance = null
+        super.onDestroyView()
+    }
     companion object {
         fun newInstance(url: String, selection: IntArray) = ExpandedUrlInputFragment().apply { arguments = Bundle().apply { putString("url", url); putIntArray("selection", selection) } }
     }

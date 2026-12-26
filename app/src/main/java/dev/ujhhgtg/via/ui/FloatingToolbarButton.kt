@@ -37,6 +37,7 @@ class FloatingToolbarButton(
 ) : ImageView(context) {
     private val margin = resources.getDimensionPixelSize(R.dimen.floating_toolbar_button_margin)
     private val size = resources.getDimensionPixelSize(R.dimen.floating_toolbar_button_size)
+    private var safeInsets = BrowserInsetsPolicy.EdgeInsets.ZERO
     private val slop = dp(6)
     private val threshold = dp(30)
     private var shownIcon = -1
@@ -70,7 +71,20 @@ class FloatingToolbarButton(
             else -> Gravity.CENTER_HORIZONTAL
         }
         gravity = gravity or if (stored and 0x50 == 0x50) Gravity.BOTTOM else Gravity.CENTER_VERTICAL
-        layoutParams = FrameLayout.LayoutParams(size, size, gravity).apply { setMargins(margin, margin, margin, margin) }
+        layoutParams = FrameLayout.LayoutParams(size, size, gravity).apply {
+            setMargins(
+                margin + safeInsets.left,
+                margin + safeInsets.top,
+                margin + safeInsets.right,
+                margin + safeInsets.bottom,
+            )
+        }
+    }
+
+    fun updateInsets(insets: BrowserInsetsPolicy.EdgeInsets) {
+        if (safeInsets == insets) return
+        safeInsets = insets
+        if (parent != null) applyPosition()
     }
 
     /** s6.ab */
@@ -113,16 +127,19 @@ class FloatingToolbarButton(
         val third = width / 3
         val result = IntArray(2)
         var gravity: Int
-        val lowerBand = height / 4 * 3 - margin
+        val leftEdge = margin + safeInsets.left
+        val rightEdge = width - this.width - margin - safeInsets.right
+        val bottomEdge = height - this.height - margin - safeInsets.bottom
+        val lowerBand = height / 4 * 3 - margin - safeInsets.bottom
         when {
-            x < third -> { result[0] = margin; gravity = 3 }
-            x > third * 2 -> { result[0] = width - this.width - margin; gravity = 5 }
+            x < third -> { result[0] = leftEdge; gravity = 3 }
+            x > third * 2 -> { result[0] = rightEdge; gravity = 5 }
             y >= lowerBand -> { result[0] = (width - this.width) / 2; gravity = 0 }
-            x < width / 2 -> { result[0] = margin; gravity = 3 }
-            else -> { result[0] = width - this.width - margin; gravity = 5 }
+            x < width / 2 -> { result[0] = leftEdge; gravity = 3 }
+            else -> { result[0] = rightEdge; gravity = 5 }
         }
         if (gravity != 0 && y < lowerBand) result[1] = (height - this.height) / 2
-        else { result[1] = height - this.height - margin; gravity = gravity or 80 }
+        else { result[1] = bottomEdge; gravity = gravity or 80 }
         preferences.fabSize = gravity
         return result
     }

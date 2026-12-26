@@ -50,9 +50,10 @@ internal class PageColorSampler(
     }
 
     /** e8.k0.D, for the currently selected/resumed EnginePage (the original flags contain bit 1). */
-    fun onCurrentPageChanged(view: EnginePage) {
-        val url = view.url
-        onVisibleColorChanged(if (isInternalDocument(view.view, url)) 0 else PageColorCache.get(url, backgroundColor(view.view)))
+    fun onCurrentPageChanged(view: EnginePage, fallbackUrl: String? = null) {
+        val url = view.url?.takeIf(String::isNotEmpty) ?: fallbackUrl
+        val internal = isInternalDocument(view.view, url) || url?.startsWith("about:", true) == true
+        onVisibleColorChanged(if (internal) 0 else PageColorCache.get(url, backgroundColor(view.view)))
     }
 
     /** Reader colors use the same d8.g cache as the page sampler (c8.s6.M7). */
@@ -76,11 +77,11 @@ internal class PageColorSampler(
         val reference = WeakReference(view)
         view.view.postDelayed({
             reference.get()?.let { page ->
-                // The page may have navigated during the delay (Gecko's initial about:blank is replaced
-                // by the homepage within it); a late sample would recolor, and be cached for, the wrong document.
-                if (page.url != url) { PageColorCache.remove(url); return@let }
+                // The page may have navigated or been destroyed during the delay; a late sample would
+                // recolor, and be cached for, the wrong document or touch a released WebView.
+                if (page.isDestroyed || !page.view.isAttachedToWindow || page.url != url) { PageColorCache.remove(url); return@let }
                 page.sampleTopLeftPixel { sampled ->
-                    if (page.url != url) { PageColorCache.remove(url); return@sampleTopLeftPixel }
+                    if (page.isDestroyed || page.url != url) { PageColorCache.remove(url); return@sampleTopLeftPixel }
                     val color = if (sampled == 0) backgroundColor(page.view) else sampled
                     PageColorCache.put(url, color)
                     setAccentColor(page, color)

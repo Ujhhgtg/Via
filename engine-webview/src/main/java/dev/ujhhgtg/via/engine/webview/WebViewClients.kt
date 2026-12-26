@@ -10,6 +10,7 @@ import android.webkit.HttpAuthHandler
 import android.webkit.JsPromptResult
 import android.webkit.JsResult
 import android.webkit.PermissionRequest
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.SslErrorHandler
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -34,6 +35,14 @@ internal class PageWebViewClient(private val events: PageEvents) : WebViewClient
         events.onPageFinished(url)
         super.onPageFinished(view, url)
     }
+
+    override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+        super.doUpdateVisitedHistory(view, url, isReload)
+        if (url.isNotBlank()) events.onLocationChanged(url)
+    }
+
+    override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean =
+        events.onRenderProcessGone(detail.didCrash())
 
     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
         val decision = events.onRequest(WebViewInterception.resourceRequest(request))

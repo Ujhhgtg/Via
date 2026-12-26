@@ -27,6 +27,14 @@ class SoftInputAssistObserver(activity: Activity) : LifecycleEventObserver {
     private var lastWidth = 0
     private var keyboardVisible = false
     var resizeEnabled = true
+        set(value) {
+            if (field == value) return
+            field = value
+            if (!value && params.height != originalHeight) {
+                params.height = originalHeight
+                view?.requestLayout()
+            }
+        }
     var onKeyboardHiddenChanged: ((Boolean) -> Unit)? = null
 
     override fun onStateChanged(source: LifecycleOwner, event: Lifecycle.Event) {
@@ -62,10 +70,12 @@ class SoftInputAssistObserver(activity: Activity) : LifecycleEventObserver {
         val width = visibleFrame.width()
         val insets = child?.let(ViewCompat::getRootWindowInsets)
         // k8.r.c: on a tappable (3-button) nav bar the content height reaches
-        // past the visible frame by the nav-bar inset; gesture nav adds none.
+        // past the visible frame by the nav-bar inset when the IME is hidden;
+        // while the IME is visible, visibleFrame.bottom is already the top of the IME.
         val navBars = insets?.getInsets(WindowInsetsCompat.Type.navigationBars()) ?: Insets.NONE
         val tappable = insets?.isVisible(WindowInsetsCompat.Type.tappableElement()) == true
-        val height = visibleFrame.bottom + if (tappable) navBars.bottom else 0
+        val imeVisible = insets?.isVisible(WindowInsetsCompat.Type.ime()) == true
+        val height = visibleFrame.bottom + if (tappable && !imeVisible) navBars.bottom else 0
         if (height == lastHeight) return
         val nextHeight: Int
         if (kotlin.math.abs(lastHeight - height) <= threshold || kotlin.math.abs(lastWidth - width) >= threshold / 2) {

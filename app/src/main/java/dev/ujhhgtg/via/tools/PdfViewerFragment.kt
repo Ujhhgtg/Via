@@ -14,10 +14,16 @@ class PdfViewerFragment : Fragment() {
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, state: Bundle?): View =
         PdfViewerView(requireContext()) { parentFragmentManager.popBackStack() }.also { screen = it }
     override fun onViewCreated(view: View, state: Bundle?) {
+        if (!isHidden) applySystemBars()
         arguments?.getString("pdfPath")?.let { screen?.open(it.toUri(), arguments?.getString("pdfName")) }
     }
+    private fun applySystemBars() {
+        val context = context ?: return
+        dev.ujhhgtg.via.common.WindowInsetsHelper.applyThemeBars(context, dev.ujhhgtg.via.data.BrowserPreferences(context).isNightMode)
+    }
+    override fun onResume() { super.onResume(); if (!isHidden) applySystemBars() }
     override fun onPause() { screen?.onHostPause(); super.onPause() }
-    override fun onHiddenChanged(hidden: Boolean) { super.onHiddenChanged(hidden); if (hidden) screen?.onHostPause() }
+    override fun onHiddenChanged(hidden: Boolean) { super.onHiddenChanged(hidden); if (hidden) screen?.onHostPause() else if (view != null) applySystemBars() }
     override fun onDestroyView() { screen?.viewer?.setOnPageChangedListener(null); screen?.viewer?.onInteraction = null; screen?.close(); screen = null; super.onDestroyView() }
 
     companion object {

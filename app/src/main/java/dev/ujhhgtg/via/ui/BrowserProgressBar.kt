@@ -43,6 +43,28 @@ internal class BrowserProgressBar(context: Context) : ProgressBar(context, null,
     /** The caller supplies c8.s6.A's page progress plus 20, without clamping at 100. */
     fun setPageProgress(value: Int) = update(value, false)
 
+    /** Resets any previous tab's in-flight bar animation before showing the selected tab's progress. */
+    fun resetAndSetPageProgress(value: Int) {
+        motion?.let { old ->
+            old.removeAllListeners()
+            old.cancel()
+        }
+        motion = null
+        val target = value * 10
+        if (target >= full) {
+            visibility = GONE
+            progress = 0
+            alpha = 1f
+            running = false
+            return
+        }
+        progress = 0
+        alpha = 1f
+        visibility = VISIBLE
+        running = true
+        update(value, true)
+    }
+
     private fun update(value: Int, force: Boolean) {
         val target = value * 10
         if (!running && target < full) {

@@ -24,6 +24,10 @@ interface PageEvents {
     fun onDocumentPhase(phase: Int) = Unit
     fun onPageStarted(url: String)
     fun onPageFinished(url: String)
+    /** Same-document or visited-history URL change (e.g. SPA pushState/replaceState/hash). */
+    fun onLocationChanged(url: String) = Unit
+    /** Engine renderer process crashed or was killed; return true if handled by replacing the page. */
+    fun onRenderProcessGone(didCrash: Boolean): Boolean = false
     fun onProgressChanged(progress: Int)
     fun onReceivedTitle(title: String)
     fun onReceivedIcon(icon: Bitmap?)

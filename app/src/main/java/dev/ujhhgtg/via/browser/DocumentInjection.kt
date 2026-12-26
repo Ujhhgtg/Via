@@ -25,17 +25,17 @@ internal class DocumentInjection(
     private val documentReader by lazy { dev.ujhhgtg.via.reader.ReaderMode(context) }
 
     /** The phase announcer; [viewId] identifies the page in its action-101 messages. */
-    fun installCoordinator(page: EnginePage, viewId: Int) {
-        if (page.preloadsDocumentScripts) return
-        val url = page.url ?: return
+    fun installCoordinator(page: EnginePage, viewId: Int, startedUrl: String? = null) {
+        if (page.preloadsDocumentScripts || page.isDestroyed) return
+        val url = startedUrl?.takeIf(String::isNotEmpty) ?: page.url ?: return
         if (!page.javaScriptEnabled || url.isEmpty() || url.startsWith("file://", true)) return
         page.evaluate(documentScripts.bootstrap(secret, viewId))
     }
 
     /** runAt = 1 (head), 2 (DOMContentLoaded), 4 (load). */
-    fun inject(page: EnginePage, runAt: Int): Boolean {
-        if (!page.javaScriptEnabled) return false
-        val url = page.url?.takeIf(String::isNotEmpty) ?: return false
+    fun inject(page: EnginePage, runAt: Int, fallbackUrl: String? = null): Boolean {
+        if (page.isDestroyed || !page.javaScriptEnabled) return false
+        val url = page.url?.takeIf(String::isNotEmpty) ?: fallbackUrl?.takeIf(String::isNotEmpty) ?: return false
         if (url.startsWith("file://", true)) return false
         if (!page.preloadsDocumentScripts) sources(url, runAt).forEach { page.evaluate(it) }
         if (runAt == 4) onReaderCheckRequested()
@@ -77,7 +77,6 @@ internal class DocumentInjection(
             source.append(documentScripts.source("print"))
             source.append(documentScripts.source("notification"))
             if (flags and 1073741824 == 0) source.append(documentScripts.source("vibration"))
-            source.append(documentScripts.passwordCapture(secret))
             val font = preferences.uiFont
             if (font.isNotEmpty()) {
                 if (inlineResources) {

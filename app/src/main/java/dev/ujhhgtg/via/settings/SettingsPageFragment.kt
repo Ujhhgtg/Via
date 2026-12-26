@@ -41,6 +41,7 @@ abstract class SettingsPageFragment : Fragment() {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+        if (!isHidden) applySystemBarAppearance()
         // z8.n3.h: original bool is false by default, true in values-v35; HONOR/HUAWEI excluded.
         if (predictiveBackSupported()) {
             val swipe = view as SwipeBackLayout
@@ -89,9 +90,20 @@ abstract class SettingsPageFragment : Fragment() {
         super.onPause()
     }
 
+    protected open fun applySystemBarAppearance() {
+        val context = context ?: return
+        dev.ujhhgtg.via.common.WindowInsetsHelper.applyThemeBars(context, BrowserPreferences(context).isNightMode)
+    }
+
+    override fun onHiddenChanged(hidden: Boolean) {
+        super.onHiddenChanged(hidden)
+        if (!hidden && view != null) applySystemBarAppearance()
+    }
+
     override fun onResume() {
         super.onResume()
         view?.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+        if (!isHidden) applySystemBarAppearance()
         if (themeRefreshPending) refreshForTheme()
     }
 }

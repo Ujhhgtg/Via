@@ -90,7 +90,9 @@ internal object SessionState {
         if (fallback != null) loadFallback(fallback)
         val scroll = state.getLong("scroll", 0L)
         if (scroll != 0L) page.view.postDelayed({
-            if (page.scrollY <= 1000) page.scrollTo(scroll.toInt(), (scroll ushr 32).toInt())
+            if (!page.isDestroyed && page.view.isAttachedToWindow && page.scrollY <= 1000) {
+                page.scrollTo(scroll.toInt(), (scroll ushr 32).toInt())
+            }
         }, if (fallback == null) 100L else 500L)
         return restored
     }

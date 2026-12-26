@@ -93,7 +93,7 @@ internal class RecordsRowAdapter : RecyclerView.Adapter<RecordsRowAdapter.Holder
             isClickable = true; isFocusable = true
             layoutParams = RecyclerView.LayoutParams(-1, -2)
         }
-        val icon = ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_INSIDE; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
+        val icon = ImageView(context).apply { scaleType = ImageView.ScaleType.FIT_CENTER; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
         row.addView(icon, LinearLayout.LayoutParams(context.dp(20f), context.dp(32f)).apply { marginEnd = context.dp(16f) })
         val text = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_VERTICAL }
         fun label(size: Float, color: Int) = TextView(context).apply {
