@@ -70,6 +70,7 @@ class PolicyDocumentFragment : Fragment() {
     @Suppress("DEPRECATION")
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+        if (!isHidden) applySystemBars()
         val target = arguments?.getString("url")
         if (target.isNullOrEmpty()) { parentFragmentManager.popBackStack(); return }
         val browser = requireNotNull(web)
@@ -102,9 +103,13 @@ class PolicyDocumentFragment : Fragment() {
     }
     private fun allowed(url: String) = android.webkit.URLUtil.isNetworkUrl(url) || url.startsWith("file://", true)
     private fun goBack() { web?.let { if (it.canGoBack()) { it.goBack(); return } }; parentFragmentManager.popBackStack() }
+    private fun applySystemBars() {
+        val context = context ?: return
+        WindowInsetsHelper.applyThemeBars(context, dev.ujhhgtg.via.data.BrowserPreferences(context).isNightMode)
+    }
     override fun onPause() { web?.onPause(); back?.isEnabled = false; super.onPause() }
-    override fun onResume() { super.onResume(); web?.onResume(); back?.isEnabled = !isHidden }
-    override fun onHiddenChanged(hidden: Boolean) { super.onHiddenChanged(hidden); back?.isEnabled = !hidden }
+    override fun onResume() { super.onResume(); web?.onResume(); back?.isEnabled = !isHidden; if (!isHidden) applySystemBars() }
+    override fun onHiddenChanged(hidden: Boolean) { super.onHiddenChanged(hidden); back?.isEnabled = !hidden; if (!hidden && view != null) applySystemBars() }
     override fun onDestroyView() { web?.destroy(); web = null; back = null; super.onDestroyView() }
     companion object {
         fun newInstance(url: String, title: String) = PolicyDocumentFragment().apply { arguments = Bundle().apply { putString("url", url); putString("title", title) } }

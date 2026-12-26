@@ -130,13 +130,8 @@ internal class ToolbarColorController(
 
     @Suppress("DEPRECATION")
     private fun applyWindowAppearance(light: Boolean, color: Int) {
-        val lightStatus = WindowInsetsHelper.setLightStatusBar(context, light)
-        val lightNavigation = WindowInsetsHelper.setLightNavigationBar(context, light)
-        val window = WindowInsetsHelper.window(context) ?: return
-        window.statusBarColor = if (light && !lightStatus) Color.argb(51, 0, 0, 0) else 0
-        var navigation = if (light && !lightNavigation) Color.argb(51, 0, 0, 0) else 0
-        window.navigationBarColor = navigation
-        window.navigationBarDividerColor = navigation
+        if (!isAttached()) return
+        WindowInsetsHelper.applySystemBarIcons(context, light, light)
     }
 
     private fun defaultColor(): Int = settingsColor(context, R.attr.viaBackgroundColor, 0)

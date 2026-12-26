@@ -76,8 +76,11 @@ class WebViewMissingFragment : Fragment() {
         root.addView(action, alignedTo(message).apply { addRule(RelativeLayout.BELOW, message.id) })
         root.addView(close, alignedTo(message).apply { addRule(RelativeLayout.BELOW, action.id); topMargin = dp(8) })
         // x8.g.f: every text view takes the selected UI font, keeping its style.
-        val font = BrowserPreferences(context).selectedTypeface()
+        val preferences = BrowserPreferences(context)
+        val font = preferences.selectedTypeface()
         listOf(title, message, action, close).forEach { it.typeface = Typeface.create(font, it.typeface?.style ?: Typeface.NORMAL) }
+        dev.ujhhgtg.via.common.WindowInsetsHelper.apply(root)
+        dev.ujhhgtg.via.common.WindowInsetsHelper.applyThemeBars(context, preferences.isNightMode)
         return root
     }
 

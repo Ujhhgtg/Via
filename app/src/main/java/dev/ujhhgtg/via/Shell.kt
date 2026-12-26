@@ -25,9 +25,9 @@ open class Shell : ViaActivity() {
     private lateinit var softInputAssist: SoftInputAssistObserver
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        // Original CustomTab uses the platform-fitted window; only the main
-        // browser Shell opts into the edge-to-edge canvas.
-        if (!intent.getBooleanExtra("CUSTOM_TAB", false)) WindowInsetsHelper.enableEdgeToEdge(this)
+        // Enable edge-to-edge for both normal browser and Custom Tabs so BrowserInsetsPolicy
+        // manages system-bar and cutout insets uniformly across API 29-37.
+        WindowInsetsHelper.enableEdgeToEdge(this)
         super.onCreate(savedInstanceState)
         window.attributes = window.attributes.apply {
             layoutInDisplayCutoutMode =
@@ -145,6 +145,10 @@ open class Shell : ViaActivity() {
         val browser = browserFragment()
         return event.action == KeyEvent.ACTION_DOWN && browser?.isVisible == true && browser.onKeyDown(
             event) || super.dispatchKeyEvent(event)
+    }
+
+    fun setSoftInputResizeEnabled(enabled: Boolean) {
+        if (::softInputAssist.isInitialized) softInputAssist.resizeEnabled = enabled
     }
 
     private fun browserFragment() = supportFragmentManager.findFragmentByTag(BrowserFragment::class.java.name) as? BrowserFragment

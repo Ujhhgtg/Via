@@ -75,7 +75,10 @@ class HomeCustomizationFragment : Fragment() {
     override fun onResume() {
         super.onResume()
         view?.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
-        if (!refreshTheme() && !isHidden) screen?.onHostResume()
+        if (!refreshTheme() && !isHidden) {
+            screen?.applyBarAppearance()
+            screen?.onHostResume()
+        }
     }
     override fun onPause() {
         view?.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
@@ -84,7 +87,10 @@ class HomeCustomizationFragment : Fragment() {
     override fun onHiddenChanged(hidden: Boolean) {
         super.onHiddenChanged(hidden)
         back?.isEnabled = !hidden
-        if (hidden) screen?.onHostPause() else if (isResumed) screen?.onHostResume()
+        if (hidden) screen?.onHostPause() else if (isResumed) {
+            screen?.applyBarAppearance()
+            screen?.onHostResume()
+        }
     }
     override fun onSaveInstanceState(out: Bundle) {
         screen?.saveState(out)

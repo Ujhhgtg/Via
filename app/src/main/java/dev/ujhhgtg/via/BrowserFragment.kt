@@ -250,6 +250,12 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
     private var toolbarSwipePreview = 0
     private var pageGesture: PageGestureController? = null
     private var pageGestureOrientation = android.content.res.Configuration.ORIENTATION_UNDEFINED
+    private val engineInsets by lazy {
+        dev.ujhhgtg.via.ui.BrowserInsetsPolicy.EngineInsets.forEngine(
+            dev.ujhhgtg.via.engine.Engines.backend.id,
+            dev.ujhhgtg.via.engine.Engines.backend.engineMajorVersion,
+        )
+    }
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density + .5f).toInt()
     private fun text(key: Int) = getString(key)
@@ -553,10 +559,19 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
             if (childFragmentManager.backStackEntryCount == 0) onBrowserPopupClosed()
             updateBrowserBackCallback()
         }
+        val parentBackStackListener = androidx.fragment.app.FragmentManager.OnBackStackChangedListener {
+            updateSoftInputPolicy()
+            if (isAdded && !isHidden && parentFragmentManager.backStackEntryCount == 0 && ::toolbarColors.isInitialized) {
+                toolbarColors.rebindControls()
+            }
+        }
         childFragmentManager.addOnBackStackChangedListener(popupBackStackListener)
+        parentFragmentManager.addOnBackStackChangedListener(parentBackStackListener)
+        updateSoftInputPolicy()
         viewLifecycleOwner.lifecycle.addObserver(object : androidx.lifecycle.DefaultLifecycleObserver {
             override fun onDestroy(owner: androidx.lifecycle.LifecycleOwner) {
                 childFragmentManager.removeOnBackStackChangedListener(popupBackStackListener)
+                parentFragmentManager.removeOnBackStackChangedListener(parentBackStackListener)
             }
         })
         parentFragmentManager.setFragmentResultListener("home_customization_changed", viewLifecycleOwner) { _, _ ->
@@ -633,8 +648,14 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
         browserBackCallback?.isEnabled = !isHidden && !systemExit
     }
 
+    private fun updateSoftInputPolicy() {
+        val currentActivity = activity as? Shell ?: return
+        val activeBrowser = isAdded && !isHidden && parentFragmentManager.backStackEntryCount == 0
+        currentActivity.setSoftInputResizeEnabled(!(activeBrowser && engineInsets.nativeIme))
+    }
+
     fun onKeyboardHiddenChanged(hidden: Boolean) {
-        if (::browserLayout.isInitialized) browserLayout.setKeyboardVisible(!hidden)
+        if (!engineInsets.nativeIme && ::browserLayout.isInitialized) browserLayout.setKeyboardVisible(!hidden)
     }
 
     /** CustomTab.I9: focus changes can reassert the stored fullscreen preference. */
@@ -654,8 +675,8 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
             }
         } else {
             if (::browserLayout.isInitialized) {
-                browserLayout.top.visibility = if (browserLayout.toolbarsShown) View.VISIBLE else View.GONE
-                browserLayout.bottom.visibility = if (browserLayout.toolbarsShown) View.VISIBLE else View.GONE
+                browserLayout.top.visibility = if (browserLayout.hasVisibleTopToolbar) View.VISIBLE else View.GONE
+                browserLayout.bottom.visibility = if (browserLayout.hasVisibleBottomToolbar) View.VISIBLE else View.GONE
             }
             // c8.s6.N1 calls the selected WebView's onPause on PiP exit so
             // Chromium rebinds its media surface on the next frame.
@@ -666,9 +687,11 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
     override fun onHiddenChanged(hidden: Boolean) {
         super.onHiddenChanged(hidden)
         updateBrowserBackCallback()
+        updateSoftInputPolicy()
         if (hidden) {
             // s6.G1(true) calls M1; hiding a Fragment does not itself call onPause.
             GeneratedDocumentState.flush(preferences)
+            if (::toolbarColors.isInitialized) toolbarColors.cancelAnimation()
             if (::tabs.isInitialized) { tabs.flushFilterStatistics(); tabs.pause() }
             menuDialog?.dismiss()
         }
@@ -690,29 +713,38 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
         browserBackgroundImage = null
         nativeBackground = BrowserBackgrounds.update(host, night())
         root = FrameLayout(host).apply {
-            // c8.s6.w8/W5 on the f8 canvas: the canvas pads with status/nav
-            // insets while the keyboard is closed; when it opens the canvas
-            // keeps only the status-bar inset, and status/nav/ime are all
-            // consumed so no child ever sees the ime inset (the content
-            // height itself is driven by SoftInputAssistObserver).
+            // BrowserInsetsPolicy splits system-bar, display-cutout, and IME insets between
+            // native chrome and WebView so CSS env(safe-area-inset-*) works natively on WebView 144+
+            // while keeping safe native padding on WebView <144.
             ViewCompat.setOnApplyWindowInsetsListener(this) { view, insets ->
                 val imeVisible = insets.isVisible(WindowInsetsCompat.Type.ime())
-                if (!imeVisible) {
-                    val bars = insets.getInsets(WindowInsetsCompat.Type.statusBars() or WindowInsetsCompat.Type.navigationBars())
-                    view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
-                } else {
-                    val status = insets.getInsets(WindowInsetsCompat.Type.statusBars())
-                    if (resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE) {
-                        view.setPadding(status.left, 0, status.right, 0)
-                    } else {
-                        view.setPadding(0, status.top, 0, 0)
-                    }
+                if (engineInsets.nativeIme && ::browserLayout.isInitialized) {
+                    browserLayout.setKeyboardVisible(imeVisible, requestInsets = false)
                 }
-                WindowInsetsCompat.Builder(insets)
-                    .setInsets(WindowInsetsCompat.Type.statusBars() or WindowInsetsCompat.Type.navigationBars() or WindowInsetsCompat.Type.ime(),
-                        androidx.core.graphics.Insets.NONE)
-                    .setVisible(WindowInsetsCompat.Type.ime(), false)
-                    .build()
+                val statusBar = insets.getInsets(WindowInsetsCompat.Type.statusBars()).toEdgeInsets()
+                val navBar = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).toEdgeInsets()
+                val cutout = insets.getInsets(WindowInsetsCompat.Type.displayCutout()).toEdgeInsets()
+                val tappable = insets.getInsets(WindowInsetsCompat.Type.tappableElement()).toEdgeInsets()
+                val ime = insets.getInsets(WindowInsetsCompat.Type.ime()).toEdgeInsets()
+                val fullscreen = appFullscreen || preferences.appFlags and 1 != 0
+                val plan = dev.ujhhgtg.via.ui.BrowserInsetsPolicy.resolve(
+                    dev.ujhhgtg.via.ui.BrowserInsetsPolicy.Input(
+                        statusBar = statusBar,
+                        navBar = navBar,
+                        cutout = cutout,
+                        tappable = tappable,
+                        ime = ime,
+                        imeVisible = imeVisible,
+                        hasTopToolbar = ::browserLayout.isInitialized && browserLayout.hasVisibleTopToolbar,
+                        hasBottomToolbar = ::browserLayout.isInitialized && browserLayout.hasVisibleBottomToolbar,
+                        fullscreen = fullscreen,
+                        edgeToEdgeStatusBar = preferences.edgeToEdgeStatusBar,
+                        engine = engineInsets,
+                    ),
+                )
+                view.setPadding(0, 0, 0, 0)
+                if (::browserLayout.isInitialized) browserLayout.applyInsetsPlan(plan)
+                buildWebViewWindowInsets(insets, plan)
             }
         }
         frame = FrameLayout(host)
@@ -871,10 +903,12 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
         browserLayout.top.setBackgroundColor(Color.TRANSPARENT)
         updateNativeBrowserBackground(night())
         toolbarColors = ToolbarColorController(host, preferences, ::night,
-            hasBackgroundImage = { nativeBackground.hasImage }, isAttached = { isAdded },
+            hasBackgroundImage = { nativeBackground.hasImage },
+            isAttached = { isAdded && !isHidden && parentFragmentManager.backStackEntryCount == 0 },
             onControlsChanged = ::applyToolbarControls, onBackgroundFrame = ::applyToolbarBackground)
         pageColors = PageColorSampler(::night) { color -> toolbarColors.setPageColor(color, true) }
         toolbarColors.setPageColor(0, false)
+        browserLayout.setInsetsChangedListener { floatingToolbarButton?.updateInsets(it) }
         gesturePreview = ImageView(host).apply {
             setPadding(dp(20), dp(20), dp(20), dp(20)); setColorFilter(Color.WHITE)
             setBackgroundResource(R.drawable.dark_backdrop); elevation = dp(12).toFloat()
@@ -971,7 +1005,47 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
             resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE,
             preferTop = large && diagonal >= 7, customTab = customMode, appFullscreen = appFullscreen,
             fullscreenPreference = preferences.appFlags and 1 != 0, hideMode = preferences.fullScreenMode)
+        if (::root.isInitialized) ViewCompat.requestApplyInsets(root)
         updateBrowserBackCallback()
+    }
+
+    private fun androidx.core.graphics.Insets.toEdgeInsets() =
+        dev.ujhhgtg.via.ui.BrowserInsetsPolicy.EdgeInsets(left, top, right, bottom)
+
+    private fun dev.ujhhgtg.via.ui.BrowserInsetsPolicy.EdgeInsets.toAndroidInsets() =
+        androidx.core.graphics.Insets.of(left, top, right, bottom)
+
+    private fun buildWebViewWindowInsets(
+        insets: WindowInsetsCompat,
+        plan: dev.ujhhgtg.via.ui.BrowserInsetsPolicy.Plan,
+    ): WindowInsetsCompat {
+        val builder = WindowInsetsCompat.Builder(insets)
+            .setInsets(WindowInsetsCompat.Type.statusBars(), plan.webViewStatusBar.toAndroidInsets())
+            .setInsets(WindowInsetsCompat.Type.navigationBars(), plan.webViewNavBar.toAndroidInsets())
+            .setInsets(WindowInsetsCompat.Type.displayCutout(), plan.webViewCutout.toAndroidInsets())
+            .setInsets(WindowInsetsCompat.Type.ime(), androidx.core.graphics.Insets.of(0, 0, 0, plan.webViewImeBottom))
+            .setVisible(WindowInsetsCompat.Type.ime(), plan.webViewImeBottom > 0)
+        if (plan.webViewCutout.isEmpty) {
+            builder.setDisplayCutout(null)
+        } else {
+            val original = insets.displayCutout
+            val c = plan.webViewCutout
+            if (original != null && (
+                original.safeInsetLeft != c.left ||
+                original.safeInsetTop != c.top ||
+                original.safeInsetRight != c.right ||
+                original.safeInsetBottom != c.bottom
+            )) {
+                builder.setDisplayCutout(
+                    androidx.core.view.DisplayCutoutCompat(
+                        androidx.core.graphics.Insets.of(c.left, c.top, c.right, c.bottom),
+                        null, null, null, null,
+                        androidx.core.graphics.Insets.NONE,
+                    ),
+                )
+            }
+        }
+        return builder.build()
     }
 
     private fun updateTabStrip() {
@@ -1169,6 +1243,7 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
                 }
             }).also { floatingToolbarButton = it }
         dev.ujhhgtg.via.ui.FloatingToolbarButton.attach(browserLayout, button)
+        button.updateInsets(browserLayout.safeAreaInsets())
         button.show()
     }
 
@@ -1234,6 +1309,7 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
         if (web != null && web.parent !== browserHost) {
             (web.parent as? ViewGroup)?.removeView(web)
             browserHost.addView(web, 0, FrameLayout.LayoutParams(-1, -1))
+            if (::root.isInitialized) ViewCompat.requestApplyInsets(root)
         }
         for (i in browserHost.childCount - 1 downTo 0) if (browserHost.getChildAt(i) !== web) browserHost.removeViewAt(i)
         tab?.let { installContextMenu(it); installPageGestures(it) }
@@ -1824,8 +1900,10 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
         val screen = resources.configuration.screenLayout and android.content.res.Configuration.SCREENLAYOUT_SIZE_MASK
         val tablet = screen in 3..4 && kotlin.math.hypot(metrics.widthPixels / metrics.xdpi.toDouble(), metrics.heightPixels / metrics.ydpi.toDouble()) >= 7
         if (tablet && browserLayout.mode != 0) width = minOf(width - dp(96), dp(384))
-        // max_height = popup container height minus 16dp (c8.s6.nb()).
-        val containerHeight = browserLayout.chromeOverlay.height.takeIf { it > 0 } ?: browserLayout.content.height
+        // max_height = usable popup container height minus 16dp (c8.s6.nb()).
+        val overlay = browserLayout.chromeOverlay
+        val containerHeight = (overlay.height - overlay.paddingTop - overlay.paddingBottom).takeIf { it > 0 }
+            ?: (browserLayout.content.height - browserLayout.content.paddingTop - browserLayout.content.paddingBottom)
         val sheet = TabSheetFragment.newInstance(gravity, width, containerHeight - dp(16))
         sheet.callback = TabSheetCallbacks()
         sheet.submitTabs(tabs.all, tabs.indexOf(current()))
@@ -3614,6 +3692,7 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
         super.onResume()
         downloadFeedback?.start()
         if (::preferences.isInitialized && preferences.language != appliedLanguage) { host.recreate(); return }
+        updateSoftInputPolicy()
         // c8.s6.R1: a hidden browser must not overwrite the visible fragment's window policy.
         if (::tabs.isInitialized && (parentFragmentManager.backStackEntryCount == 0 || !isHidden)) {
             tabs.resume()
@@ -3630,6 +3709,7 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
     }
 
     override fun onDestroyView() {
+        (activity as? Shell)?.setSoftInputResizeEnabled(true)
         pageGesture = null
         readAloudController?.removeListener(readAloudListener)
         readAloudControls?.dispose(); readAloudControls = null

@@ -172,6 +172,7 @@ class BrowserPreferences(context: Context) {
     var experimentalAvailable: Boolean get() = labFlags and 1 != 0; set(value) { labFlags = flag(labFlags, 1, value) }
     var blurEffect: Boolean get() = labFlags and 2 != 0; set(value) { labFlags = flag(labFlags, 2, value) }
     var showSettingsBackground: Boolean get() = labFlags and 4 != 0; set(value) { labFlags = flag(labFlags, 4, value) }
+    var edgeToEdgeStatusBar: Boolean get() = getBoolean("edge_to_edge_status_bar", false); set(value) = putBoolean("edge_to_edge_status_bar", value)
 
     /** hb.c4.C4: System=USER, Auto=FULL_SENSOR, Portrait, Landscape. */
     fun resolvedScreenOrientation(): Int = when (screenOrientation) { 2 -> 10; 3 -> 1; 4 -> 0; else -> 2 }
@@ -226,7 +227,7 @@ class BrowserPreferences(context: Context) {
     private fun flag(value: Int, mask: Int, enabled: Boolean) = if (enabled) value or mask else value and mask.inv()
 
     companion object {
-        private val backupBooleanKeys = arrayOf("nightcss", "nightnobgdim")
+        private val backupBooleanKeys = arrayOf("nightcss", "nightnobgdim", "edge_to_edge_status_bar")
         private val backupIntKeys = arrayOf("appflag", "webflag", "fullscreenmode", "search2", "textsize", "uachoice", "screenOrientation", "keyback", "keyforward", "keyhome", "keytab", "keymenu", "gesturetoolbarleft", "gesturetoolbarright", "urlbox", "appui2", "logochioce", "urlbarcolor", "fab", "restoreclosedtabs", "cleardata2", "cleardataonexit2", "version", "nightfilter", "bookmarksorder", "favinfo", "logoinfo2", "searchinfo", "custominfo", "searchsuggestion", "readertextsize", "readerthemecolor", "videoorientation", "bookmarksviewmode", "labflag", "duachoice", "webflag2")
         private val backupLongKeys = arrayOf("updater_filter_subscriptions", "updater_scripts")
         private val backupStringKeys = arrayOf("home", "searchurl", "uastring", "csstheme", "taghome", "dlmanager", "language", "videoplayer", "displayedmenus", "readercustomcss", "searchtoolbardisabled", "duastring", "searchtoolbarorder", "hiddenmenus", "searchshortcuts")

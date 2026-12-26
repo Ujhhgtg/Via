@@ -77,9 +77,13 @@ class UrlInputFragment : Fragment() {
     private val onTop get() = (arguments?.getInt("uiflags") ?: 0) and 1 != 0
     private val rounded get() = (arguments?.getInt("uiflags") ?: 0) and 4 != 0
     private var back: OnBackPressedCallback? = null
+    private var savedBarAppearance: IntArray? = null
     private val childLifecycle = object : FragmentManager.FragmentLifecycleCallbacks() {
         override fun onFragmentDestroyed(manager: FragmentManager, fragment: Fragment) {
-            if (fragment is ExpandedUrlInputFragment && view != null) root.descendantFocusability = ViewGroup.FOCUS_BEFORE_DESCENDANTS
+            if (fragment is ExpandedUrlInputFragment && view != null) {
+                root.descendantFocusability = ViewGroup.FOCUS_BEFORE_DESCENDANTS
+                applyBarAppearance(arguments ?: Bundle())
+            }
         }
     }
 
@@ -205,6 +209,8 @@ class UrlInputFragment : Fragment() {
             parentFragmentManager.clearFragmentResult("resultUrl")
         }
         style(args)
+        savedBarAppearance = WindowInsetsHelper.saveBarAppearance(requireContext())
+        applyBarAppearance(args)
         applyInsets()
         editor.post(::showKeyboard)
         bindSuggestions()
@@ -378,9 +384,23 @@ class UrlInputFragment : Fragment() {
             insets
         }
     }
+    private fun applyBarAppearance(args: Bundle) {
+        val ctx = context ?: return
+        if (onTop && !rounded) {
+            val light = if (args.getInt("uiflags") and 2 != 0) {
+                val bg = args.getInt("bg")
+                Color.red(bg) * .299 + Color.green(bg) * .587 + Color.blue(bg) * .114 >= 192
+            } else !preferences.isNightMode
+            WindowInsetsHelper.applySystemBarIcons(ctx, lightStatus = light, lightNavigation = !preferences.isNightMode)
+        }
+    }
     override fun onPause() { hideKeyboard(); super.onPause() }
     override fun onSaveInstanceState(out: Bundle) { if (::editor.isInitialized) { out.putString("text", editor.text.toString()); out.putInt("activeEngine", activeEngine) }; super.onSaveInstanceState(out) }
-    override fun onDestroyView() { parentFragmentManager.unregisterFragmentLifecycleCallbacks(childLifecycle); back = null; super.onDestroyView() }
+    override fun onDestroyView() {
+        context?.let { WindowInsetsHelper.restoreBarAppearance(it, savedBarAppearance) }
+        savedBarAppearance = null
+        parentFragmentManager.unregisterFragmentLifecycleCallbacks(childLifecycle); back = null; super.onDestroyView()
+    }
     override fun onDestroy() { database.close(); super.onDestroy() }
 
     companion object {

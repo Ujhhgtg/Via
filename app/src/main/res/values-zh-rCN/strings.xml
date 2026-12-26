@@ -955,6 +955,8 @@
     <string name="oops">糟糕</string>
     <string name="disable_custom_tabs">禁用 Custom Tabs</string>
     <string name="disable_custom_tabs_description">跳过第三方应用通过 Custom Tabs 打开链接时的中转页</string>
+    <string name="edge_to_edge_status_bar">状态栏区域延伸显示</string>
+    <string name="edge_to_edge_status_bar_description">顶部无工具栏时允许网页延伸到状态栏下方并透传 CSS 安全区（需 WebView 144+）</string>
     <string name="open_file_no_available_options">无可用打开方式查看此文件</string>
     <string name="open_option_pdf_preview">预览 PDF</string>
     <string name="image_saved_to_gallery">图片已保存到图库</string>

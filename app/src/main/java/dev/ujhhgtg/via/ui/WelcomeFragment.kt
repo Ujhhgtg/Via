@@ -32,6 +32,7 @@ class WelcomeFragment : Fragment() {
         super.onViewCreated(view, savedInstanceState)
         WindowInsetsHelper.apply(view)
         val context = requireContext()
+        WindowInsetsHelper.applyThemeBars(context, BrowserPreferences(context).isNightMode)
         val colors = context.obtainStyledAttributes(R.styleable.ViaAccentColors)
         val accent: Int
         val pressed: Int
