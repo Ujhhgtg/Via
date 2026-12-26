@@ -272,9 +272,35 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
     private fun toast(value: String) = ViaToast.makeText(host, value, ViaToast.LENGTH_SHORT).show()
     private fun current() = if (::tabs.isInitialized) tabs.selected else null
     private fun currentWebView() = current()?.page
+    private fun runOnUiSafe(block: () -> Unit) {
+        val currentActivity = activity ?: return
+        currentActivity.runOnUiThread {
+            if (isAdded && view != null) block()
+        }
+    }
     private fun isLocal(url: String) = url.startsWith("file://${host.filesDir.path}/") || url.startsWith("about:") ||
         url.startsWith("moz-extension:") || UrlResolver.isInternal(url)
     private fun visibleUrl(tab: BrowserTab?) = tab?.url?.takeUnless { isLocal(it) }.orEmpty()
+    private fun isPageLoading(tab: BrowserTab): Boolean {
+        if (isHome(tab.url) || pageTypeOf(tab.page.url) > 0) return false
+        val currentProgress = tab.page.progress
+        return currentProgress in 1 until 80
+    }
+    private fun reloadTab(tab: BrowserTab) {
+        PageColorCache.remove(tab.page.url ?: tab.url)
+        tabs.reload(tab)
+    }
+    private fun stopOrReload(tab: BrowserTab) {
+        if (isPageLoading(tab)) {
+            tab.page.stopLoading()
+            if (current()?.id == tab.id) {
+                progress.setPageProgress(120)
+                updateReloadButton(false)
+            }
+        } else {
+            reloadTab(tab)
+        }
+    }
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
@@ -362,32 +388,35 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
                     else tabs.createTab(target, select = true, insertIndex = if (coldStart) tabs.size else tabs.indexOf(current()) + 1)
                     attachSelected(); updateChrome()
                 }
-                if (needsFile) worker.execute {
-                    val target = incomingDocument(route.target)
-                    host.runOnUiThread { open(target) }
+                if (needsFile) {
+                    val activity = host
+                    worker.execute {
+                        val target = incomingDocument(activity, route.target)
+                        runOnUiSafe { open(target) }
+                    }
                 } else open(route.target)
             }
         }
     }
 
     /** ua.f / c1.y: content grants are copied into the original opened directory before WebView navigation. */
-    private fun incomingDocument(target: String): String = when {
+    private fun incomingDocument(context: Context, target: String): String = when {
         target.startsWith("content:", true) -> runCatching {
             val uri = target.toUri()
-            val displayName = host.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+            val displayName = context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
                 if (it.moveToFirst()) it.getString(0) else null
             }?.takeIf(String::isNotEmpty) ?: (java.util.UUID.randomUUID().toString() + ".html")
-            val directory = (host.getExternalFilesDir("opened") ?: File(host.filesDir, "opened")).apply { mkdirs() }
+            val directory = (context.getExternalFilesDir("opened") ?: File(context.filesDir, "opened")).apply { mkdirs() }
             val file = File(directory, displayName)
-            requireNotNull(host.contentResolver.openInputStream(uri)).use { input -> file.outputStream().use { input.copyTo(it) } }
+            requireNotNull(context.contentResolver.openInputStream(uri)).use { input -> file.outputStream().use { input.copyTo(it) } }
             Uri.fromFile(file).toString()
         }.getOrDefault(target)
         target.startsWith("folder://", true) -> {
             val folder = target.substring(9)
-            InternalDocuments.write(host, preferences, database,
+            InternalDocuments.write(context, preferences, database,
                 if (folder.isEmpty()) InternalDocuments.Kind.BOOKMARKS else InternalDocuments.Kind.FOLDER, folder)
         }
-        target.startsWith("history://", true) -> InternalDocuments.write(host, preferences, database, InternalDocuments.Kind.HISTORY)
+        target.startsWith("history://", true) -> InternalDocuments.write(context, preferences, database, InternalDocuments.Kind.HISTORY)
         else -> target
     }
 
@@ -409,8 +438,8 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
     private fun restoreIncomingSessions(ids: List<String>, selected: String?) {
         worker.execute {
             val entries = ids.mapNotNull { id -> sessions.find(id)?.let { it to dev.ujhhgtg.via.browser.SessionState.read(it.filePath) } }
-            host.runOnUiThread {
-                if (!isAdded || entries.isEmpty()) return@runOnUiThread
+            runOnUiSafe {
+                if (entries.isEmpty()) return@runOnUiSafe
                 val shouldSelect = tabs.size == 0 || current() == null || entries.any { it.first.id == selected }
                 val selectedIndex = entries.indexOfFirst { it.first.id == selected }.takeIf { it >= 0 } ?: entries.lastIndex
                 val restored = entries.map { (row, state) -> tabs.restoreSessionTab(row, select = false, original = state) }
@@ -430,10 +459,10 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
 
     /** ua.s1/h: native-generated documents replace an internal page, otherwise append a new tab. */
     private fun openInternalDocument(kind: InternalDocuments.Kind, folderId: String? = null) {
+        val activity = host
         worker.execute {
-            val file = InternalDocuments.write(host, preferences, database, kind, folderId)
-            host.runOnUiThread {
-                if (!isAdded) return@runOnUiThread
+            val file = InternalDocuments.write(activity, preferences, database, kind, folderId)
+            runOnUiSafe {
                 val selected = current()
                 if (selected != null && dev.ujhhgtg.via.browser.ResourceDocument.isInternalPage(host, selected.page.url ?: selected.url)) tabs.navigate(selected, file)
                 else tabs.createTab(file, select = true)
@@ -551,16 +580,17 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
         }
         parentFragmentManager.setFragmentResultListener("input", viewLifecycleOwner) { key, result ->
             val input = result.getString("input").orEmpty()
+            val targetTab = result.getLong("tab_id", -1L).takeIf { it >= 0L }?.let { id -> tabs.all.firstOrNull { it.id == id } }
             if (input.isNotEmpty()) {
                 when {
                     result.getInt("input_action") == 2 -> {
                         val providers = SearchProviders(host, preferences, database)
                         val query = result.getString("input_query") ?: input
                         recordSearchQuery(query)
-                        navigate(UrlResolver.search(providers.template(result.getInt("input_engine")), query))
+                        navigate(UrlResolver.search(providers.template(result.getInt("input_engine")), query), targetTab)
                     }
                     input.startsWith("VIA-SWITCH-TAB:") -> input.substring(15).toLongOrNull()?.let { tabs.select(it); attachSelected() }
-                    else -> navigate(input)
+                    else -> navigate(input, targetTab)
                 }
             }
             parentFragmentManager.clearFragmentResult(key)
@@ -583,7 +613,7 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
                 val filtersUpdated = dev.ujhhgtg.via.browser.filter.FilterSubscriptionUpdater.updateDue(filterStore, preferences)
                 val manager = ScriptManager(ScriptStore(appContext))
                 try { manager.updateDue(preferences) } finally { manager.close() }
-                if (filtersUpdated > 0) host.runOnUiThread { if (this@BrowserFragment.view != null) reloadTabPreferences() }
+                if (filtersUpdated > 0) runOnUiSafe { reloadTabPreferences() }
             }
             dev.ujhhgtg.via.extensions.ExtensionFiles.cleanup(appContext)
         }
@@ -732,7 +762,10 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
             setOnLongClickListener { dismissBrowserOverlay(); showNetworkLog(true); true }
         }
         top.addView(snifferButton)
-        reloadButton = icon(R.drawable.reload, text(R.string.operation_reload)) { currentWebView()?.let { if (it.progress < 100) it.stopLoading() else reloadPage(it) } }
+        reloadButton = icon(R.drawable.reload, text(R.string.operation_reload)) {
+            val active = current() ?: return@icon
+            if (isHome(active.url)) performMenuAction(25) else stopOrReload(active)
+        }
         top.addView(reloadButton, LinearLayout.LayoutParams(dp(48), dp(48)))
         if (customMode) {
             customChrome = CustomTabToolbar(host, host.intent, object : CustomTabToolbar.Host {
@@ -905,6 +938,7 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
         // ua.Z0 concatenates session and launch pages; a default home exists only if neither emitted a page.
         if (tabs.size == 0 && incoming?.kind != BrowserIntentRouter.Kind.PAGE) tabs.ensureInitialTab()
         restoring = false
+        if (tabs.size == 0) address.text = ""
         attachSelected()
         incoming?.let { routeIncoming(it, coldStart = true) }
         pendingIncomingRoutes.toList().also { pendingIncomingRoutes.clear() }.forEach { routeIncoming(it, coldStart = false) }
@@ -1080,7 +1114,7 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
      */
     private fun updateReloadButton(forceLoading: Boolean? = null) {
         val tab = current() ?: return
-        val loading = forceLoading ?: (tab.page.progress + 20 < 100)
+        val loading = forceLoading ?: isPageLoading(tab)
         when {
             loading -> reloadButton.setSkinImageResource(R.drawable.close, "ic_close")
             isHome(tab.url) -> reloadButton.setSkinImageResource(R.drawable.shortcut_scan_icon, "ic_scan")
@@ -1093,7 +1127,7 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
     private fun performBrowserAction(action: Int) {
         val view = currentWebView()
         when (action) {
-            1 -> if ((view?.progress ?: 100) < 100) view?.stopLoading() else view?.let(::reloadPage)
+            1 -> current()?.let(::stopOrReload)
             2 -> view?.pageUp(true)
             3 -> view?.pageDown(true)
             4 -> { browserLayout.showToolbars(); showAddressInput() }
@@ -1209,12 +1243,15 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
             browserHost.addView(web, 0, FrameLayout.LayoutParams(-1, -1))
         }
         for (i in browserHost.childCount - 1 downTo 0) if (browserHost.getChildAt(i) !== web) browserHost.removeViewAt(i)
+        passwordAssist = null
         tab?.let { installContextMenu(it); installPageGestures(it) }
         updateChrome()
-        currentWebView()?.let { web ->
-            progress.setPageProgress((if (pageTypeOf(web.url) > 0) 100 else web.progress) + 20)
+        tab?.let { active ->
+            val raw = active.page.progress
+            val adjusted = if (pageTypeOf(active.page.url) > 0 || isHome(active.url) || raw == 0) 120 else raw + 20
+            progress.resetAndSetPageProgress(adjusted)
+            pageColors.onCurrentPageChanged(active.page, active.internalDocumentUrl ?: active.requestedUrl)
         }
-        currentWebView()?.let(pageColors::onCurrentPageChanged)
         snifferButton.update(preferences.showSnifferButton, tabs.hasMediaResources(current()), true)
     }
 
@@ -1224,13 +1261,6 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
         address.text = AddressTitleFormatter.format(host, tab.title, tab.url,
             preferences.urlBoxMode, browserLayout.tabBarEnabled, tab.page.url)
         navigationBar.setTabCount(tabs.size)
-        reloadButton.setOnClickListener {
-            when {
-                isHome(tab.url) -> performMenuAction(25)
-                tab.page.progress < 100 -> tab.page.stopLoading()
-                else -> reloadPage(tab.page)
-            }
-        }
         updateReloadButton()
         isPrivate = privacyPolicy.isIncognito(tab.url)
         val secureIcon = when {
@@ -1343,12 +1373,6 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
         address.setPadding(0, 0, 0, 0)
     }
 
-    /** c8.s6.ka: an explicit refresh invalidates the host color before the next page samples it. */
-    private fun reloadPage(web: dev.ujhhgtg.via.engine.EnginePage) {
-        PageColorCache.remove(web.url)
-        web.reload()
-    }
-
     /** c8.s6.M7/T2: reader style and exit share the page-color cache. */
     private fun updateReaderColor(web: dev.ujhhgtg.via.engine.EnginePage, active: Boolean) {
         if (active) {
@@ -1382,12 +1406,15 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
         }
     }
 
-    private fun navigate(value: String) {
+    private fun navigate(value: String, targetTab: BrowserTab? = null) {
         if (!::tabs.isInitialized) return
         if (!dispatchBrowserCommand(value)) {
             val input = value.trim()
             if (input.isNotEmpty() && !dev.ujhhgtg.via.browser.UrlParser(input).isValid) recordSearchQuery(input)
-            tabs.navigate(current() ?: tabs.ensureInitialTab(), value)
+            val created = targetTab == null && current() == null
+            val destination = targetTab?.takeIf { tabs.contains(it.id) } ?: current() ?: tabs.ensureInitialTab()
+            tabs.navigate(destination, value)
+            if (created) attachSelected()
         }
         updateChrome()
     }
@@ -1423,7 +1450,9 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
 
     /** c8.s6.ca: the original editor is an overlay fragment in Shell's container. */
     private fun showAddressInput(prefill: String? = null) {
-        if (!isVisible) return
+        if (!isVisible || parentFragmentManager.findFragmentByTag("UrlInputFragment") != null) return
+        val activeTab = current()
+        val editableUrl = activeTab?.url?.takeUnless { it.isBlank() || isLocal(it) }
         val top = browserLayout.mode != 2 && browserLayout.mode != 3
         val toolbarColor = toolbarColors.currentColor
         val colored = toolbarColor != 0 && !night()
@@ -1435,7 +1464,7 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
         // disabled): the original widget keeps its provider list detached in
         // that state and still uses it for this exact lookup.
         val searchMatch = if (prefill.isNullOrEmpty()) {
-            val currentUrl = currentWebView()?.url.orEmpty()
+            val currentUrl = editableUrl.orEmpty()
             val order = preferences.searchToolBarOrder.split(',').mapNotNull(String::toIntOrNull)
             val providers = SearchProviders(host, preferences, database).list()
                 .sortedWith(compareBy { order.indexOf(it.id).takeIf { index -> index >= 0 } ?: Int.MAX_VALUE })
@@ -1448,7 +1477,7 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
         } else null
         val editor = dev.ujhhgtg.via.search.UrlInputFragment.newInstance(
             title = prefill?.takeIf(String::isNotEmpty),
-            url = if (prefill.isNullOrEmpty()) currentWebView()?.url else null,
+            url = if (prefill.isNullOrEmpty()) editableUrl else null,
             keyword = searchMatch?.second,
             searchEngine = searchMatch?.first?.id ?: 0,
             top = top,
@@ -1457,6 +1486,7 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
             rounded = top && !colored && nativeBackground.hasImage,
             incognito = isPrivate,
             tabs = tabs.all.map { dev.ujhhgtg.via.search.SearchTab(it.id, it.url, it.title) },
+            tabId = activeTab?.id ?: -1L,
         )
         parentFragmentManager.beginTransaction().setReorderingAllowed(true)
             .setCustomAnimations(R.anim.search_enter, R.anim.search_hold, R.anim.search_hold, R.anim.search_exit)
@@ -1473,7 +1503,8 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
         val screen = resources.configuration.screenLayout and android.content.res.Configuration.SCREENLAYOUT_SIZE_MASK
         if (screen in 3..4 && browserLayout.mode != 0 && kotlin.math.hypot(metrics.widthPixels / metrics.xdpi, metrics.heightPixels / metrics.ydpi) >= 7f)
             width = minOf(width - dp(96), dp(384))
-        val menu = BrowserMenuDialog.newInstance(currentWebView()?.url, currentWebView()?.title, width, gravity)
+        val activeTab = current()
+        val menu = BrowserMenuDialog.newInstance(activeTab?.page?.url ?: activeTab?.url, activeTab?.page?.title ?: activeTab?.title, width, gravity)
         menuDialog = menu
         menu.show(childFragmentManager, "browser_menu")
         currentWebView()?.let { web -> ReaderMode(host).detectPrepared(web) { menu.updateReaderState(it) } }
@@ -1498,19 +1529,21 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
                 }
                 CompactBookmarksFragment.newInstance().show(childFragmentManager, "bookmark_dialog")
             }
-            3 -> worker.execute {
-                val target = dev.ujhhgtg.via.browser.HistoryDocument.write(host, preferences, history)
-                host.runOnUiThread {
-                    if (!isAdded || view == null) return@runOnUiThread
-                    if (UrlInputText.isInternalDocument(currentWebView()?.url.orEmpty(), host.filesDir.path)) navigate(target) else newTab(target)
+            3 -> {
+                val activity = host
+                worker.execute {
+                    val target = dev.ujhhgtg.via.browser.HistoryDocument.write(activity, preferences, history)
+                    runOnUiSafe {
+                        if (UrlInputText.isInternalDocument(currentWebView()?.url.orEmpty(), host.filesDir.path)) navigate(target) else newTab(target)
+                    }
                 }
             }
             4 -> BrowserMenuChoices.downloadManager(host)
-            6 -> BrowserMenuChoices.external(host, currentWebView()?.url)
-            7 -> current()?.let { dev.ujhhgtg.via.tools.AddToHomeScreen.show(host, it.page.url, it.title) }
-            8 -> BrowserMenuChoices.userAgent(host, currentWebView()?.url) { reload ->
+            6 -> BrowserMenuChoices.external(host, current()?.let { it.page.url ?: it.url })
+            7 -> current()?.let { dev.ujhhgtg.via.tools.AddToHomeScreen.show(host, it.page.url ?: it.url, it.title) }
+            8 -> BrowserMenuChoices.userAgent(host, current()?.let { it.page.url ?: it.url }) { reload ->
                 reloadTabPreferences()
-                if (reload) currentWebView()?.let { if (it.progress < 100) it.stopLoading() else reloadPage(it) }
+                if (reload) current()?.let(::stopOrReload)
             }
             9 -> showNetworkLog(true)
             10 -> openSettings("customize_menu")
@@ -1553,15 +1586,15 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
                 val desktop = preferences.webFlags and 2048 != 0
                 toast(getString(if (desktop) R.string.is_on else R.string.is_off, getString(R.string.action_pcview)))
                 reloadTabPreferences()
-                currentWebView()?.let { web ->
-                    val url = web.url
-                    if (!dev.ujhhgtg.via.browser.ResourceDocument.isInternalPage(host, url.orEmpty())) {
+                current()?.let { tab ->
+                    val url = tab.page.url ?: tab.url
+                    if (!dev.ujhhgtg.via.browser.ResourceDocument.isInternalPage(host, url)) {
                         val metrics = resources.displayMetrics
                         val screen = resources.configuration.screenLayout and android.content.res.Configuration.SCREENLAYOUT_SIZE_MASK
                         val tablet = screen in 3..4 && kotlin.math.hypot(metrics.widthPixels / metrics.xdpi, metrics.heightPixels / metrics.ydpi) >= 7f
                         val target = dev.ujhhgtg.via.browser.DesktopUrlAdapter.adapt(url, desktop || tablet)
                         if (!target.isNullOrEmpty()) { PageColorCache.remove(target); navigate(target) }
-                        else reloadPage(web)
+                        else reloadTab(tab)
                     }
                 }
             }
@@ -1571,7 +1604,7 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
             13 -> showSavedPages()
             14 -> showTranslation()
             // ua.i2 reads the document URL, including Via's generated home file.
-            15 -> currentWebView()?.url?.takeIf { it.isNotEmpty() }?.let { newTab("view-source:$it") }
+            15 -> current()?.let { it.page.url ?: it.url }?.takeIf { it.isNotEmpty() }?.let { newTab("view-source:$it") }
             16 -> root.postDelayed({
                 val enabled = preferences.appFlags and 1 == 0
                 preferences.appFlags = preferences.appFlags xor 1
@@ -1581,23 +1614,23 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
             }, 100L)
             17 -> BrowserMenuChoices.images(host) { reloadTabPreferences() }
             18 -> showNetworkLog(true)
-            19 -> BrowserMenuChoices.userAgent(host, currentWebView()?.url) { reload ->
+            19 -> BrowserMenuChoices.userAgent(host, current()?.let { it.page.url ?: it.url }) { reload ->
                 reloadTabPreferences()
-                if (reload) currentWebView()?.let { if (it.progress < 100) it.stopLoading() else reloadPage(it) }
+                if (reload) current()?.let(::stopOrReload)
             }
             20 -> showNetworkLog(false)
             23 -> currentWebView()?.let { adMarker.start(it) }
-            34 -> current()?.let { dev.ujhhgtg.via.tools.AddToHomeScreen.show(host, it.page.url, it.title) }
-            24 -> currentWebView()?.let { if (it.progress < 100) it.stopLoading() else reloadPage(it) }
+            34 -> current()?.let { dev.ujhhgtg.via.tools.AddToHomeScreen.show(host, it.page.url ?: it.url, it.title) }
+            24 -> current()?.let(::stopOrReload)
             25 -> showScanner()
             26 -> openCurrentSiteSettings()
             27 -> {
-                val url = currentWebView()?.url.orEmpty()
+                val url = current()?.let { it.page.url ?: it.url }.orEmpty()
                 val matched = URLUtil.isNetworkUrl(url) &&
                     ScriptStore(host).use { store -> store.list().any { it.id >= 0 && it.appliesTo(url) } }
                 if (!preferences.scriptsEnabled) {
                     preferences.scriptsEnabled = true
-                    if (matched) currentWebView()?.let { if (it.progress < 100) it.stopLoading() else reloadPage(it) }
+                    if (matched) current()?.let(::stopOrReload)
                     toast(getString(R.string.scripts_enabled))
                 } else if (matched) showPageScripts()
                 else openSettings("settings_script")
@@ -1614,7 +1647,7 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
             33 -> readAloud()
             35 -> openSettings("customize_menu")
             36 -> changeReaderMode(flags and 8 == 0)
-            37 -> BrowserMenuChoices.external(host, currentWebView()?.url)
+            37 -> BrowserMenuChoices.external(host, current()?.let { it.page.url ?: it.url })
             38 -> gameMode.toggle()
             40 -> current()?.let {
                 val url = it.page.url ?: it.url
@@ -1693,10 +1726,11 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
 
     /** c8.ua.S1 and z8.f1.k/l, including sharing Via itself from local pages. */
     private fun sharePage() {
-        val web = currentWebView()
-        val url = web?.url
-        val content = if (url.isNullOrEmpty() || url.startsWith("file://", true)) "http://viayoo.com/"
-        else web.title?.takeIf { it.isNotEmpty() }?.let { "$it\n$url" } ?: url
+        val tab = current()
+        val url = tab?.page?.url?.takeIf(String::isNotBlank) ?: tab?.url
+        val title = tab?.page?.title?.takeIf(String::isNotEmpty) ?: tab?.title?.takeIf(String::isNotEmpty)
+        val content = if (url.isNullOrEmpty() || isLocal(url)) "http://viayoo.com/"
+        else title?.let { "$it\n$url" } ?: url
         startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
             .putExtra(Intent.EXTRA_TEXT, content), getString(R.string.action_share)))
     }
@@ -1772,9 +1806,9 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
 
     /** c8.s6.Z9/aa(2): current network site's editor, or the saved-site list on an internal page. */
     private fun openCurrentSiteSettings(flags: Int = 2) {
-        val url = currentWebView()?.url.orEmpty()
+        val url = current()?.let { it.page.url?.takeIf(String::isNotBlank) ?: it.url }.orEmpty()
         val domain = dev.ujhhgtg.via.browser.DocumentPolicy.authority(url)
-        if (url.isEmpty() || url.startsWith("file://")) host.openPage("site_conf")
+        if (url.isEmpty() || isLocal(url)) host.openPage("site_conf")
         else if (domain.isEmpty()) return
         else {
             parentFragmentManager.setFragmentResultListener("site_settings_changed", viewLifecycleOwner) { _, result ->
@@ -1901,8 +1935,7 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
                 val duplicates = sessions.listClosed().filter { it.url == row.url && it.id != row.id }
                 if (sessions.save(row) && sessions.markClosed(closedId)) {
                     duplicates.forEach { it.filePath?.let { path -> File(path).delete() } }
-                    host.runOnUiThread {
-                        if (!isAdded || view == null) return@runOnUiThread
+                    runOnUiSafe {
                         tabs.completeClosedTabWrite(generation!!, closedId)
                         if (preferences.showUndoCloseTab) {
                             ViaToast.show(host, getString(R.string.closed_tab, label.take(128)), ViaToast.LENGTH_LONG,
@@ -1944,8 +1977,7 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
         worker.execute {
             val row = sessions.find(id) ?: return@execute
             val state = dev.ujhhgtg.via.browser.SessionState.read(row.filePath)
-            host.runOnUiThread {
-                if (!isAdded || view == null) return@runOnUiThread
+            runOnUiSafe {
                 tabs.restoreSessionTab(row, select, state)
                 val reopened = row.copy(flags = (row.flags and 7.inv()) or privacyPolicy.openSessionFlags(row.url, false),
                     lastVisitedAt = System.currentTimeMillis())
@@ -1969,8 +2001,8 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
 
     private fun editBookmark(existing: BookmarkItem? = current()?.let { bookmarks.findByUrl(it.url) }) {
         val tab = current() ?: return
-        val url = tab.page.url
-        val internal = url == null || dev.ujhhgtg.via.browser.ResourceDocument.isInternalPage(host, url)
+        val url = tab.page.url?.takeIf(String::isNotBlank) ?: tab.url
+        val internal = url.isEmpty() || isLocal(url) || dev.ujhhgtg.via.browser.ResourceDocument.isInternalPage(host, url)
         parentFragmentManager.setFragmentResultListener("bookmarkDialogResult2", viewLifecycleOwner) { key, result ->
             if (result.getString("id") != null) {
                 GeneratedDocumentState.mark(GeneratedDocumentState.BOOKMARKS)
@@ -2102,8 +2134,7 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
         worker.execute {
             val row = sessions.find(id) ?: return@execute
             val state = dev.ujhhgtg.via.browser.SessionState.read(row.filePath)
-            host.runOnUiThread {
-                if (!isAdded) return@runOnUiThread
+            runOnUiSafe {
                 val restored = tabs.restoreSessionTab(row, select = mode != 2, original = state)
                 worker.execute {
                     sessions.save(row.copy(
@@ -2115,7 +2146,9 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
                     updateChrome()
                     toast(text(R.string.opened_in_background_message))
                 } else {
-                    parentFragmentManager.popBackStackImmediate(null, androidx.fragment.app.FragmentManager.POP_BACK_STACK_INCLUSIVE)
+                    if (!parentFragmentManager.isStateSaved) {
+                        parentFragmentManager.popBackStackImmediate(null, androidx.fragment.app.FragmentManager.POP_BACK_STACK_INCLUSIVE)
+                    }
                     tabs.select(restored.id)
                     attachSelected()
                 }
@@ -2140,10 +2173,10 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
         val web = tab.page
         // c8.s6.mb takes G8()/F8 from the actual document. Navigation aliases such
         // as about:home cannot be used by g8.u's u9.d.m internal-page classifier.
-        val sourceUrl = web.url.orEmpty()
+        val sourceUrl = web.url?.takeIf(String::isNotBlank) ?: tab.internalDocumentUrl ?: tab.url
         val network = dev.ujhhgtg.via.reader.ReaderPageToolsFragment.isNetworkPage(sourceUrl)
         val url = if (network) sourceUrl else AddressTitleFormatter.unwrapErrorUrl(sourceUrl).orEmpty()
-        val title = AddressTitleFormatter.formatPageTitle(web.title.orEmpty(), url)
+        val title = AddressTitleFormatter.formatPageTitle(web.title?.takeIf(String::isNotEmpty) ?: tab.title, url)
         val pageFlags = (if (network && web.certificate != null) 1 else 0) or
                 (if (network && UrlResolver.siteKey(url)?.let { siteConfigurations.get(it)?.isEnabled } == true) 2 else 0)
         var width = minOf(root.width, root.height).takeIf { it > 0 }
@@ -2661,7 +2694,7 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
                 }
                 count = packed and 0x3F
             }
-            host.runOnUiThread { openFavoriteSortSheet(count, height) }
+            runOnUiSafe { openFavoriteSortSheet(count, height) }
         }
     }
 
@@ -2837,7 +2870,10 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
             LocalNetworkAccess.request(host) {
                 // On denial, let WebView display its normal blocked-network error. No automatic
                 // permission retry follows: ViaActivity records this result until a new action.
-                if (isAdded && current()?.id == tab.id) { proceed(); updateChrome() }
+                if (isAdded && tabs.contains(tab.id)) {
+                    proceed()
+                    if (current()?.id == tab.id) updateChrome()
+                }
             }
             return true
         }
@@ -2900,6 +2936,10 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
             }
             if (current()?.id == tab.id) updateChrome()
         }
+        override fun onLocationChanged(tab: BrowserTab, url: String) {
+            tabs.notifyTabChanged(tab)
+            if (current()?.id == tab.id) updateChrome()
+        }
         // onPageFinished records the visit with its title, for both backends.
         override fun onVisited(tab: BrowserTab, url: String): Boolean = privacyPolicy.mayRecord(url) && !isLocal(url)
         override fun getVisited(tab: BrowserTab, urls: Array<String>): BooleanArray = history.visited(urls)
@@ -2933,9 +2973,9 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
             if (current()?.id == tab.id) {
                 // e8.n0.r reports generated pages as complete; c8.s6.A adds 20
                 // before the original progress controller and loading icon consume it.
-                val adjusted = (if (pageTypeOf(tab.page.url) > 0) 100 else progress) + 20
+                val adjusted = (if (pageTypeOf(tab.page.url) > 0 || isHome(tab.url)) 100 else progress) + 20
                 this@BrowserFragment.progress.setPageProgress(adjusted)
-                updateReloadButton(adjusted < 100)
+                updateReloadButton(adjusted < 100 && progress > 0)
             }
         }
         override fun onDownload(tab: BrowserTab, url: String, userAgent: String?, disposition: String?, mimeType: String?, size: Long, body: java.io.InputStream?) {
@@ -2951,7 +2991,7 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
             // cmd(515) is queried synchronously by homepage gesture code; the other commands
             // schedule their shell action on the activity thread.
             val result = if (command == 515 && ::browserLayout.isInitialized && browserLayout.toolbarsShown) 1 else 0
-            host.runOnUiThread {
+            runOnUiSafe {
                 when (command) {
                     257 -> showBookmarks()
                     514 -> showAddressInput()
@@ -2962,9 +3002,9 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
             return result
         }
         override fun onBridgeDownload(tab: BrowserTab, url: String, name: String?, mime: String?) {
-            host.runOnUiThread {
-                if (resourceImageActions.acceptDownload(url, mime)) return@runOnUiThread
-                val actual = mime ?: return@runOnUiThread
+            runOnUiSafe {
+                if (resourceImageActions.acceptDownload(url, mime)) return@runOnUiSafe
+                val actual = mime ?: return@runOnUiSafe
                 val filename = dev.ujhhgtg.via.common.TransientState.get("dl")?.getString(url)
                 val disposition = filename?.let { "attachment; filename*=UTF-8''${Uri.encode(it)}" }
                 requestDownload(tab, actual, tab.page.userAgent, disposition, null, -1)
@@ -2977,7 +3017,7 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
                 101 -> {
                     val runAt = message.optInt("runAt")
                     val from = message.optInt("from")
-                    if (runAt != 0 && from != 0) host.runOnUiThread { tabs.injectDocumentPhase(from, runAt) }
+                    if (runAt != 0 && from != 0) runOnUiSafe { tabs.injectDocumentPhase(from, runAt) }
                 }
                 104 -> {
                     val url = message.optString("url")
@@ -2985,30 +3025,34 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
                     if (url.isNotEmpty() && name.isNotEmpty()) dev.ujhhgtg.via.common.TransientState.builder()
                         .name("dl").expiresAfter(60).putString(url, name).save()
                 }
-                105 -> message.optString("text").takeIf { it.isNotEmpty() }?.let { value -> host.runOnUiThread { navigate(value) } }
-                106 -> host.runOnUiThread { updateHomepageSuggestions(message.optString("text")) }
+                105 -> message.optString("text").takeIf { it.isNotEmpty() }?.let { value -> runOnUiSafe { navigate(value) } }
+                106 -> runOnUiSafe { updateHomepageSuggestions(message.optString("text")) }
                 107 -> message.optString("url").takeIf { it.isNotEmpty() }?.let { url ->
-                    host.runOnUiThread { requestDownload(tab, url, tab.page.userAgent, null, null, -1) }
+                    runOnUiSafe { requestDownload(tab, url, tab.page.userAgent, null, null, -1) }
                     // Original smali's action107 falls through to the action108 translation branch.
-                    host.runOnUiThread { showTranslation(fallback = true) }
+                    runOnUiSafe { showTranslation(fallback = true) }
                 }
-                108 -> host.runOnUiThread { showTranslation(fallback = true) }
+                108 -> runOnUiSafe { showTranslation(fallback = true) }
             }
         }
         override fun onBridgeRecord(tab: BrowserTab, url: String, mime: String?) {
+            val ctx = context?.applicationContext ?: return
             val rule = dev.ujhhgtg.via.tools.AdMarker.rule(url, mime.orEmpty()) ?: return
-            dev.ujhhgtg.via.browser.filter.FilterStore(host).appendCustom(rule)
-            host.runOnUiThread { reloadTabPreferences() }
+            dev.ujhhgtg.via.browser.filter.FilterStore(ctx).appendCustom(rule)
+            runOnUiSafe { reloadTabPreferences() }
         }
-        override fun onBridgeToast(tab: BrowserTab, text: String) = host.runOnUiThread { toast(text) }
+        override fun onBridgeToast(tab: BrowserTab, text: String) = runOnUiSafe { toast(text) }
         override fun onBridgeAddon(tab: BrowserTab, id: String) {
-            host.runOnUiThread { installLegacyAddon(id) }
+            runOnUiSafe { installLegacyAddon(id) }
         }
-        override fun installedAddonIds(tab: BrowserTab): String = ScriptStore(host).use { store ->
-            store.list().mapNotNull { script ->
-                script.homepageUrl?.takeIf { it.startsWith("https://app.viayoo.com/addons/") }
-                    ?.substring(30)?.takeIf(android.text.TextUtils::isDigitsOnly)
-            }.joinToString(",", "[", "]")
+        override fun installedAddonIds(tab: BrowserTab): String {
+            val ctx = context?.applicationContext ?: return "[]"
+            return ScriptStore(ctx).use { store ->
+                store.list().mapNotNull { script ->
+                    script.homepageUrl?.takeIf { it.startsWith("https://app.viayoo.com/addons/") }
+                        ?.substring(30)?.takeIf(android.text.TextUtils::isDigitsOnly)
+                }.joinToString(",", "[", "]")
+            }
         }
         override fun onInternalUrl(tab: BrowserTab, url: String) { showInternal(tab, url) }
         override fun onExternalUrl(tab: BrowserTab, url: String) { if (url.startsWith("via://search")) navigate(url) else requestExternalApp(url) }
@@ -3524,14 +3568,18 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
             nightApplied != null && nightApplied != dark -> toolbarColors.onThemeChanged(internal)
             backgroundDesign != null && backgroundDesign != design -> toolbarColors.onHomeBackgroundChanged(internal)
         }
-        currentWebView()?.let(pageColors::onCurrentPageChanged)
+        current()?.let { active ->
+            pageColors.onCurrentPageChanged(active.page, active.internalDocumentUrl ?: active.requestedUrl)
+        }
         toolbarColors.rebindControls()
         backgroundDesign = design
         nightApplied = dark
         // R1 -> L0.a -> r4.d.D(flags=9) -> e8.n0.D re-emits F/A/t for
         // the selected page, so address and loading state refresh on return.
-        currentWebView()?.let { web ->
-            progress.setPageProgress((if (pageTypeOf(web.url) > 0) 100 else web.progress) + 20)
+        current()?.let { active ->
+            val raw = active.page.progress
+            val adjusted = if (pageTypeOf(active.page.url) > 0 || isHome(active.url) || raw == 0) 120 else raw + 20
+            progress.setPageProgress(adjusted)
         }
         updateChrome()
     }

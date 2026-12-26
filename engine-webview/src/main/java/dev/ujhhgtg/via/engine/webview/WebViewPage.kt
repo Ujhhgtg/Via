@@ -24,14 +24,16 @@ import dev.ujhhgtg.via.engine.SelectionAction
 /** [EnginePage] over a system WebView. One instance per WebView, see [of]. */
 class WebViewPage private constructor(val webView: WebView) : EnginePage {
     private var scriptChannel: ScriptChannel? = null
+    override var isDestroyed: Boolean = false
+        private set
     override val view get() = webView
-    override val url: String? get() = webView.url
-    override val title: String? get() = webView.title
-    override val progress: Int get() = webView.progress
-    override val favicon: Bitmap? get() = webView.favicon
-    override val certificate: SslCertificate? get() = webView.certificate
-    override val userAgent: String? get() = webView.settings.userAgentString
-    override val javaScriptEnabled: Boolean get() = webView.settings.javaScriptEnabled
+    override val url: String? get() = if (isDestroyed) null else webView.url
+    override val title: String? get() = if (isDestroyed) null else webView.title
+    override val progress: Int get() = if (isDestroyed) 100 else webView.progress
+    override val favicon: Bitmap? get() = if (isDestroyed) null else webView.favicon
+    override val certificate: SslCertificate? get() = if (isDestroyed) null else webView.certificate
+    override val userAgent: String? get() = if (isDestroyed) null else webView.settings.userAgentString
+    override val javaScriptEnabled: Boolean get() = !isDestroyed && webView.settings.javaScriptEnabled
 
     @SuppressLint("SetJavaScriptEnabled", "WebSettingsDeprecated")
     override fun configure(config: EngineConfig) {
@@ -67,28 +69,40 @@ class WebViewPage private constructor(val webView: WebView) : EnginePage {
         WebViewBridges.install(webView, via, scripts)
     }
 
-    override fun load(url: String, headers: Map<String, String>) =
+    override fun load(url: String, headers: Map<String, String>) {
+        if (isDestroyed) return
         if (headers.isEmpty()) webView.loadUrl(url) else webView.loadUrl(url, headers)
-    override fun reload() = webView.reload()
-    override fun stopLoading() = webView.stopLoading()
+    }
+    override fun reload() { if (!isDestroyed) webView.reload() }
+    override fun stopLoading() { if (!isDestroyed) webView.stopLoading() }
 
-    override val canGoBack get() = webView.canGoBack()
-    override val canGoForward get() = webView.canGoForward()
-    override fun goBack() = webView.goBack()
-    override fun goForward() = webView.goForward()
+    override val canGoBack get() = !isDestroyed && webView.canGoBack()
+    override val canGoForward get() = !isDestroyed && webView.canGoForward()
+    override fun goBack() { if (!isDestroyed) webView.goBack() }
+    override fun goForward() { if (!isDestroyed) webView.goForward() }
 
-    override val scrollX get() = webView.scrollX
-    override val scrollY get() = webView.scrollY
-    override fun scrollTo(x: Int, y: Int) = webView.scrollTo(x, y)
+    override val scrollX get() = if (isDestroyed) 0 else webView.scrollX
+    override val scrollY get() = if (isDestroyed) 0 else webView.scrollY
+    override fun scrollTo(x: Int, y: Int) { if (!isDestroyed) webView.scrollTo(x, y) }
 
-    override fun saveState(out: Bundle): Boolean = webView.saveState(out) != null
-    override fun restoreState(state: Bundle): String? = webView.restoreState(state)?.let { it.currentItem?.url.orEmpty() }
+    override fun saveState(out: Bundle): Boolean = !isDestroyed && webView.saveState(out) != null
+    override fun restoreState(state: Bundle): String? =
+        if (isDestroyed) null else webView.restoreState(state)?.let { it.currentItem?.url.orEmpty() }
 
     @SuppressLint("MissingOnRenderProcessGone")
     override fun destroy() {
+        if (isDestroyed) return
+        isDestroyed = true
         runCatching {
             scriptChannel?.observeValues(null)
             scriptChannel = null
+            contextMenu = null
+            pendingPress = null
+            contextMenuArmed = false
+            hrefHandler.removeCallbacksAndMessages(null)
+            (webView as? GestureWebView)?.touchObserver = null
+            webView.setOnLongClickListener(null)
+            webView.setDownloadListener(null)
             // Destroying an attached WebView leaves a dead surface on screen until the host swaps it out.
             (webView.parent as? android.view.ViewGroup)?.removeView(webView)
             webView.stopLoading()
@@ -107,8 +121,10 @@ class WebViewPage private constructor(val webView: WebView) : EnginePage {
         }
     }
 
-    override fun evaluate(script: String, callback: ((String) -> Unit)?) =
+    override fun evaluate(script: String, callback: ((String) -> Unit)?) {
+        if (isDestroyed) return
         webView.evaluateJavascript(script, callback?.let { block -> ValueCallback { block(it ?: "null") } })
+    }
 
     override fun find(query: String, listener: ((Int, Int, Boolean) -> Unit)?) {
         if (listener == null) webView.setFindListener(null)
@@ -124,6 +140,7 @@ class WebViewPage private constructor(val webView: WebView) : EnginePage {
 
     /** s4.b.e: a 1×1 canvas clips WebView.draw; the source does not scale or translate it. */
     override fun sampleTopLeftPixel(callback: (Int) -> Unit) {
+        if (isDestroyed) { callback(0); return }
         var bitmap: Bitmap? = null
         val color = try {
             val sampled = createBitmap(1, 1)
@@ -208,8 +225,8 @@ class WebViewPage private constructor(val webView: WebView) : EnginePage {
         webView.setOnLongClickListener { contextMenuArmed }
     }
 
-    override fun pause() = webView.onPause()
-    override fun resume() = webView.onResume()
+    override fun pause() { if (!isDestroyed) webView.onPause() }
+    override fun resume() { if (!isDestroyed) webView.onResume() }
 
     override fun createPrintAdapter(title: String): PrintDocumentAdapter = webView.createPrintDocumentAdapter(title)
 

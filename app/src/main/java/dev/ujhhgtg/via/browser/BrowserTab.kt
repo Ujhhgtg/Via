@@ -52,7 +52,7 @@ class BrowserTab(
         title = state.getString(KEY_TITLE, title)
         internalDocumentUrl = state.getString(KEY_INTERNAL_DOCUMENT)
         val webState = state.getBundle(KEY_WEBVIEW) ?: return false
-        return page.restoreState(webState) != null
+        return !page.restoreState(webState).isNullOrEmpty()
     }
 
     /** t4.c restores scroll separately because Chromium's state does not always retain it. */
@@ -61,7 +61,7 @@ class BrowserTab(
         val y = state.getInt(KEY_SCROLL_Y)
         val target = page
         if (x != 0 || y != 0) target.view.postDelayed({
-            if (target.scrollY <= 1000) target.scrollTo(x, y)
+            if (!target.isDestroyed && target.view.isAttachedToWindow && target.scrollY <= 1000) target.scrollTo(x, y)
         }, if (afterReload) 500L else 100L)
     }
 

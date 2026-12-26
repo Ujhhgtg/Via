@@ -16,6 +16,8 @@ interface EnginePage {
 
     /** Unique among live pages; identifies the page in messages from its document. */
     val id: Int get() = view.id
+    /** True after [destroy] has released this page. */
+    val isDestroyed: Boolean get() = false
 
     val url: String?
     val title: String?

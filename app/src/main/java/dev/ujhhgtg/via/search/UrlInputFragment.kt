@@ -67,6 +67,7 @@ class UrlInputFragment : Fragment() {
     private lateinit var adapter: SuggestionAdapter
     private val rows = mutableListOf<SearchSuggestion>()
     private var baseline = ""
+    private var tabId = -1L
     private var changed = false
     private var activeEngine = 0
     private var generation = 0
@@ -146,6 +147,7 @@ class UrlInputFragment : Fragment() {
         adapter = SuggestionAdapter(rows, onTop, ::select, ::fill, ::longClick)
         list.adapter = adapter
         val args = arguments ?: Bundle()
+        tabId = args.getLong("tab_id", -1L)
         val initialEngine = args.getInt("search_engine")
         if (initialEngine != 0 && initialEngine != preferences.searchMode) activateEngine(initialEngine)
         baseline = when {
@@ -156,7 +158,10 @@ class UrlInputFragment : Fragment() {
                 else UrlInputText.extractSearch(url, preferences.effectiveSearchUrl()) ?: UrlInputText.display(url)
             }
         }
-        val draft = TransientState.get("URL_INPUT_CACHE")?.takeIf { it.getString("url").isNullOrEmpty() && baseline.isEmpty() || it.getString("url") == baseline }
+        val draft = TransientState.get("URL_INPUT_CACHE")?.takeIf {
+            it.getLong("tab_id", -1L) == tabId &&
+                (it.getString("url").isNullOrEmpty() && baseline.isEmpty() || it.getString("url") == baseline)
+        }
         if (draft != null) activateEngine(draft.getInt("active_search_engine"))
         if (args.getBoolean("incognito")) editor.imeOptions = editor.imeOptions or 17301504
         editor.setText(state?.getString("text") ?: draft?.getString("title")?.takeIf(String::isNotEmpty) ?: baseline)
@@ -290,17 +295,22 @@ class UrlInputFragment : Fragment() {
     }
     private fun emitEngine(id: Int, query: String) {
         hideKeyboard(); parentFragmentManager.popBackStack()
-        parentFragmentManager.setFragmentResult("input", Bundle().apply { putInt("input_action", 2); putInt("input_engine", id); putString("input_query", query); putString("input", query) })
+        parentFragmentManager.setFragmentResult("input", Bundle().apply {
+            putInt("input_action", 2); putInt("input_engine", id); putString("input_query", query)
+            putString("input", query); putLong("tab_id", tabId)
+        })
     }
     private fun emitInput(input: String) {
         hideKeyboard(); parentFragmentManager.popBackStack()
-        if (changed || baseline != input) parentFragmentManager.setFragmentResult("input", Bundle().apply { putString("input", input) })
+        if (input.isNotEmpty() || changed) parentFragmentManager.setFragmentResult("input", Bundle().apply {
+            putString("input", input); putLong("tab_id", tabId)
+        })
     }
     private fun dismissKeepingDraft() {
         val value = editor.text.toString()
         if (value.isEmpty() || value == baseline) TransientState.remove("URL_INPUT_CACHE")
         else TransientState.builder().name("URL_INPUT_CACHE").expiresAfter(180)
-            .putString("url", baseline).putString("title", value).putInt("active_search_engine", activeEngine).save()
+            .putLong("tab_id", tabId).putString("url", baseline).putString("title", value).putInt("active_search_engine", activeEngine).save()
         parentFragmentManager.popBackStack()
     }
     private fun expandEditor() {
@@ -376,10 +386,11 @@ class UrlInputFragment : Fragment() {
     companion object {
         fun newInstance(title: String? = null, url: String? = null, keyword: String? = null, searchEngine: Int = 0,
                         top: Boolean = true, colored: Boolean = false, background: Int = 0, rounded: Boolean = false,
-                        incognito: Boolean = false, tabs: List<SearchTab> = emptyList()) = UrlInputFragment().apply {
+                        incognito: Boolean = false, tabs: List<SearchTab> = emptyList(), tabId: Long = -1L) = UrlInputFragment().apply {
             arguments = Bundle().apply {
                 putInt("uiflags", (if (top) 1 else 0) or (if (colored) 2 else 0) or (if (rounded) 4 else 0))
                 putString("title", title); putString("url", url); putString("keyword", keyword); putInt("search_engine", searchEngine); putInt("bg", background); putBoolean("incognito", incognito)
+                putLong("tab_id", tabId)
                 putParcelableArrayList("tabs", ArrayList(tabs.map { tab -> Bundle().apply { putLong("id", tab.id); putString("url", tab.url); putString("title", tab.title) } }))
             }
         }

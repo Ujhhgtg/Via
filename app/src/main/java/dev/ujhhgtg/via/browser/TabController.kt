@@ -38,6 +38,7 @@ class TabController(
         fun onVisited(tab: BrowserTab, url: String): Boolean = false
         fun getVisited(tab: BrowserTab, urls: Array<String>): BooleanArray = BooleanArray(urls.size)
         fun onPageFinished(tab: BrowserTab, url: String, title: String?) = Unit
+        fun onLocationChanged(tab: BrowserTab, url: String) = Unit
         fun onUserScript(tab: BrowserTab, url: String) = Unit
         fun onTitleChanged(tab: BrowserTab, title: String) = Unit
         fun onIconChanged(tab: BrowserTab, icon: android.graphics.Bitmap?) = Unit
@@ -107,6 +108,7 @@ class TabController(
     }
 
     fun indexOf(tab: BrowserTab?): Int = if (tab == null) -1 else all.indexOfFirst { it.id == tab.id }
+    fun contains(id: Long): Boolean = id in tabs
 
 
     // Pages need the host's themed context for popup/window and file chooser behavior.
@@ -122,10 +124,15 @@ class TabController(
     private val tabs = LinkedHashMap<Long, BrowserTab>()
     private val controllers = LinkedHashMap<Long, PageController>()
     /** One QuickBack segment. [controller] is null while the segment is released to [state]. */
-    private class PageState(var state: Bundle = Bundle(), var controller: PageController? = null,
+    private class PageState(
+        var state: Bundle = Bundle(),
+        var controller: PageController? = null,
         var lastActiveAt: Long = 0L,
         // t4.b.j: freeze the old page's forward boundary when another segment is retained.
-        var nativeForwardAllowance: Int = Int.MAX_VALUE)
+        var nativeForwardAllowance: Int = Int.MAX_VALUE,
+        var internalDocumentUrl: String? = null,
+        var logicalUrl: String? = null,
+    )
     private class TabHistory(val pages: MutableList<PageState>, var current: Int, original: SessionTab? = null) {
         val saved = PendingSessionSnapshot.SavedRow(original)
     }
@@ -169,6 +176,7 @@ class TabController(
         loadInitialUrl: Boolean = true,
         insertIndex: Int = tabs.size,
         clearClosedTabRecovery: Boolean = true,
+        activateIfFirst: Boolean = true,
     ): BrowserTab {
         if (clearClosedTabRecovery) this.clearClosedTabRecovery()
         val id = savedState?.let(BrowserTab::stateId) ?: BrowserTab.nextId()
@@ -185,7 +193,7 @@ class TabController(
         controllers[id] = controller
         histories[id] = TabHistory(mutableListOf(PageState(controller = controller)), 0)
         host.onPageCreated(tab)
-        if (select || selectedId == null) {
+        if (select || (activateIfFirst && selectedId == null)) {
             val previous = selectedId?.let(tabs::get)
             if (previous?.id != id) previous?.let { controllers[it.id]?.deactivate() }
             selectedId = id
@@ -194,14 +202,17 @@ class TabController(
         if (savedState != null) {
             fun restoreSavedTab() {
                 val restored = tab.restoreState(savedState)
-                if (restored) controller.reloadPreferences()
+                if (restored) controller.reloadPreferences(tab.page.url ?: tab.requestedUrl)
                 if (!restored && loadInitialUrl) navigate(tab, tab.requestedUrl)
                 tab.restoreScroll(savedState, afterReload = !restored)
                 savedState.getBundle(KEY_ORIGINAL_SESSION)?.let { source ->
                     val history = historyFrom(source)
                     if (history.pages.isNotEmpty()) {
-                        history.pages[history.current].controller = controller
-                        PageColorSampler.restoreColor(controller.page, history.pages[history.current].state.getInt("COLOR", 0))
+                        val currentPage = history.pages[history.current]
+                        currentPage.controller = controller
+                        currentPage.internalDocumentUrl = tab.internalDocumentUrl
+                        if (tab.internalDocumentUrl != null) currentPage.logicalUrl = tab.requestedUrl
+                        PageColorSampler.restoreColor(controller.page, currentPage.state.getInt("COLOR", 0))
                         histories[id] = history
                     }
                 }
@@ -224,7 +235,12 @@ class TabController(
             loadInitialUrl = false, insertIndex = all.indexOf(opener) + 1)
         host.onPopupCreated(opener, popup)
         popup.page.view.post {
-            controllers.getValue(popup.id).preparePopupWindow(referer)
+            val controller = controllers[popup.id]
+            if (popup.id !in tabs || controller == null || popup.page.isDestroyed) {
+                request.deny()
+                return@post
+            }
+            controller.preparePopupWindow(referer)
             request.attach(popup.page)
         }
     }
@@ -290,6 +306,25 @@ class TabController(
         return navigateResolved(tab, target, referer)
     }
 
+    /** Reloads the committed page, or falls back to loading the pending/requested URL when uncommitted. */
+    fun reload(tab: BrowserTab) {
+        if (tab.id !in tabs) return
+        val page = tab.page
+        val currentUrl = page.url
+        if (!currentUrl.isNullOrBlank()) {
+            controllers[tab.id]?.reloadPreferences(currentUrl)
+            page.reload()
+            return
+        }
+        val internalDoc = tab.internalDocumentUrl?.takeIf(String::isNotBlank)
+        if (internalDoc != null) {
+            controllers[tab.id]?.load(internalDoc)
+            return
+        }
+        val target = tab.requestedUrl.takeIf(String::isNotBlank) ?: return
+        navigate(tab, target)
+    }
+
     private fun navigateResolved(tab: BrowserTab, target: String, referer: String?): String {
         if (UrlResolver.isInternal(target) || target.equals(UrlResolver.HOME, ignoreCase = true)) {
             tab.update(target)
@@ -313,8 +348,11 @@ class TabController(
             retainPage(tab, target, referer = null)
         } else {
             tab.update(target)
+            val currentState = histories.getValue(tab.id).let { it.pages[it.current] }
+            currentState.internalDocumentUrl = null
+            currentState.logicalUrl = null
             controllers[tab.id]?.load(target, referer)
-            histories.getValue(tab.id).pages[histories.getValue(tab.id).current].nativeForwardAllowance = 0
+            currentState.nativeForwardAllowance = 0
             discardForwardPages(tab)
         }
         return target
@@ -324,27 +362,32 @@ class TabController(
     fun loadInternalPage(tab: BrowserTab, documentUrl: String, logicalUrl: String = tab.requestedUrl) {
         if (tab.id !in tabs) return
         val source = tab.page.url
+        val currentState = histories.getValue(tab.id).let { it.pages[it.current] }
         if (source == documentUrl) {
             tab.requestedUrl = logicalUrl
             tab.internalDocumentUrl = documentUrl
+            currentState.internalDocumentUrl = documentUrl
+            currentState.logicalUrl = logicalUrl
             controllers[tab.id]?.reloadPreferences(documentUrl)
             tab.page.reload()
             return
         }
         if (!source.isNullOrEmpty() && quickBackPolicy.shouldRetain(source, documentUrl, automatic = false)) {
-            retainPage(tab, documentUrl, referer = null, logicalUrl = logicalUrl)
+            retainPage(tab, documentUrl, referer = null, logicalUrl = logicalUrl, initialTitle = tab.title)
         } else {
             tab.requestedUrl = logicalUrl
             tab.internalDocumentUrl = documentUrl
+            currentState.internalDocumentUrl = documentUrl
+            currentState.logicalUrl = logicalUrl
             controllers[tab.id]?.load(documentUrl)
-            histories.getValue(tab.id).pages[histories.getValue(tab.id).current].nativeForwardAllowance = 0
+            currentState.nativeForwardAllowance = 0
             discardForwardPages(tab)
         }
     }
 
     /** r4.d.H/S: retain the old page, discard its obsolete future, then select a fresh page. */
     private fun retainPage(tab: BrowserTab, target: String, referer: String?, logicalUrl: String? = null,
-        freezePreviousForward: Boolean = false) {
+        freezePreviousForward: Boolean = false, initialTitle: String? = null) {
         val history = histories.getValue(tab.id)
         val oldPage = history.pages[history.current]
         if (freezePreviousForward) oldPage.nativeForwardAllowance = 0 // H(..., 0) calls the old view's o().
@@ -353,10 +396,15 @@ class TabController(
         tab.page.stopLoading()
         controllers[tab.id]?.deactivate()
         oldPage.lastActiveAt = android.os.SystemClock.elapsedRealtime()
-        history.pages += PageState(controller = controller)
+        val newState = PageState(
+            controller = controller,
+            internalDocumentUrl = if (logicalUrl != null) target else null,
+            logicalUrl = logicalUrl,
+        )
+        history.pages += newState
         history.current = history.pages.lastIndex
         tab.page = controller.page
-        tab.title = controller.page.title.orEmpty()
+        tab.title = initialTitle ?: controller.page.title.orEmpty()
         controllers[tab.id] = controller
         host.onPageCreated(tab)
         if (logicalUrl != null) {
@@ -452,16 +500,24 @@ class TabController(
         tabs.values.forEach(::destroyTab)
         tabs.clear()
         selectedId = null
-        val restored = rows.map { restoreSessionTab(it, select = false) }
+        val targetIndex = rows.indexOfFirst { it.flags and 4 != 0 }.coerceAtLeast(0)
+        val restored = rows.mapIndexed { index, row ->
+            restoreSessionTab(row, select = index == targetIndex, activateIfFirst = false)
+        }
         if (restored.isEmpty()) ensureInitialTab()
-        else select(restored[rows.indexOfFirst { it.flags and 4 != 0 }.coerceAtLeast(0)].id)
+        else if (selectedId == null) select(restored[targetIndex.coerceIn(restored.indices)].id)
     }
 
     /** ua.F1/na.g: append a selected closed session without replacing the remaining tabs. */
-    fun restoreSessionTab(row: SessionTab, select: Boolean = true, original: Bundle? = SessionState.read(row.filePath)): BrowserTab {
+    fun restoreSessionTab(
+        row: SessionTab,
+        select: Boolean = true,
+        original: Bundle? = SessionState.read(row.filePath),
+        activateIfFirst: Boolean = true,
+    ): BrowserTab {
         // Row bit 1 records the policy at save time; ua.o0 recomputes it on restore.
         val tab = createTab(row.url ?: preferences.home, select = select, loadInitialUrl = false,
-            clearClosedTabRecovery = false)
+            clearClosedTabRecovery = false, activateIfFirst = activateIfFirst)
         tab.sessionId = row.id
         tab.title = row.title.orEmpty()
         val history = original?.let { historyFrom(it, row) }
@@ -486,9 +542,15 @@ class TabController(
         tabs.clear()
         selectedId = null
         val ids = state.getLongArray(KEY_IDS) ?: LongArray(0)
-        ids.forEach { id -> state.getBundle(KEY_TAB_PREFIX + id)?.let { createTab(it.getString("requested_url", preferences.home), select = false, savedState = it) } }
+        val savedSelected = state.getLong(KEY_SELECTED, ids.firstOrNull() ?: -1L)
+        val entries = ids.asList().mapNotNull { id -> state.getBundle(KEY_TAB_PREFIX + id)?.let { id to it } }
+        val targetSelected = entries.firstOrNull { it.first == savedSelected }?.first ?: entries.firstOrNull()?.first
+        entries.forEach { (id, bundle) ->
+            createTab(bundle.getString("requested_url", preferences.home),
+                select = id == targetSelected, savedState = bundle, activateIfFirst = false)
+        }
         if (tabs.isEmpty()) createTab(preferences.home, select = true)
-        else select(state.getLong(KEY_SELECTED, ids.firstOrNull() ?: -1L))
+        else if (selectedId == null) select(tabs.keys.first())
     }
 
     fun destroy() {
@@ -545,6 +607,8 @@ class TabController(
         } else {
             tab.page = cached.page
             controllers[tab.id] = cached
+            tab.internalDocumentUrl = page.internalDocumentUrl
+            if (page.logicalUrl != null) tab.requestedUrl = page.logicalUrl!!
             tab.update(cached.page.url ?: page.state.getString("url"), cached.page.title.orEmpty())
         }
         controllers[tab.id]?.activate()
@@ -556,12 +620,86 @@ class TabController(
 
     private fun restorePage(tab: BrowserTab, page: PageState) {
         val controller = page.controller ?: return
-        val sourceUrl = page.state.getString("url") ?: tab.requestedUrl
-        tab.update(url = sourceUrl)
+        tab.internalDocumentUrl = page.internalDocumentUrl
+        val sourceUrl = page.logicalUrl ?: page.state.getString("url") ?: tab.requestedUrl
+        if (page.logicalUrl != null) tab.requestedUrl = page.logicalUrl!! else tab.update(url = sourceUrl)
         val restored = SessionState.restore(controller.page, page.state) { controller.load(it) }
         // t4.c.k -> r4.d.U -> e8.i.B uses the actual restored history URL.
         if (!restored.isNullOrEmpty()) controller.reloadPreferences(restored)
-        tab.update(controller.page.url, controller.page.title.orEmpty())
+        val restoredTitle = controller.page.title?.takeIf(String::isNotEmpty)
+        tab.update(controller.page.url, restoredTitle)
+    }
+
+    /**
+     * When a QuickBack-retained page never committed (e.g. turned out to be a download or
+     * external-app redirect), drop that blank segment and return to the retained page behind it.
+     */
+    private fun popUncommittedRetainedPage(tab: BrowserTab): Boolean {
+        val history = histories[tab.id] ?: return false
+        if (history.current <= 0 || !tab.page.url.isNullOrBlank()) return false
+        val dead = history.pages.removeAt(history.current)
+        dead.controller?.destroy()
+        history.current -= 1
+        val previous = history.pages[history.current]
+        val cached = previous.controller
+        if (cached == null) {
+            val controller = newController({ tab }, previous.state.getString("url"))
+            previous.controller = controller
+            previous.nativeForwardAllowance = Int.MAX_VALUE
+            tab.page = controller.page
+            controllers[tab.id] = controller
+            host.onPageCreated(tab)
+            restorePage(tab, previous)
+        } else {
+            tab.page = cached.page
+            controllers[tab.id] = cached
+            tab.internalDocumentUrl = previous.internalDocumentUrl
+            if (previous.logicalUrl != null) tab.requestedUrl = previous.logicalUrl!!
+            tab.update(cached.page.url ?: previous.state.getString("url"), cached.page.title.orEmpty())
+        }
+        if (selectedId == tab.id) controllers[tab.id]?.activate()
+        host.onCurrentPageChanged(tab)
+        notifyTabChanged(tab)
+        return true
+    }
+
+    /** Recovers a WebView renderer crash/eviction without taking down the browser process. */
+    private fun recoverRenderProcess(tab: BrowserTab, deadPage: EnginePage): Boolean {
+        val history = histories[tab.id] ?: return true
+        val index = history.pages.indexOfFirst { it.controller?.page === deadPage }
+        if (index < 0) {
+            deadPage.destroy()
+            return true
+        }
+        val segment = history.pages[index]
+        val fallbackUrl = segment.internalDocumentUrl ?: segment.logicalUrl ?: segment.state.getString("url")
+            ?: tab.internalDocumentUrl ?: tab.requestedUrl
+        if (index != history.current) {
+            // Inactive QuickBack segment: drop the dead WebView so back/forward recreates it lazily.
+            if (segment.state.isEmpty && !fallbackUrl.isNullOrBlank()) segment.state.putString("url", fallbackUrl)
+            segment.controller?.destroy()
+            segment.controller = null
+            return true
+        }
+        val targetUrl = fallbackUrl.takeIf(String::isNotBlank) ?: preferences.home
+        val fresh = newController({ tab }, targetUrl)
+        segment.controller?.destroy()
+        segment.controller = fresh
+        tab.page = fresh.page
+        controllers[tab.id] = fresh
+        host.onPageCreated(tab)
+        if (selectedId == tab.id) fresh.activate()
+        if (segment.internalDocumentUrl != null && segment.logicalUrl != null) {
+            tab.internalDocumentUrl = segment.internalDocumentUrl
+            tab.requestedUrl = segment.logicalUrl!!
+            fresh.load(segment.internalDocumentUrl!!)
+        } else {
+            tab.update(targetUrl)
+            fresh.load(targetUrl)
+        }
+        host.onCurrentPageChanged(tab)
+        notifyTabChanged(tab)
+        return true
     }
 
     @Suppress("DEPRECATION")
@@ -645,9 +783,21 @@ class TabController(
             host.getVisited(tab(), urls)
         override fun onPageFinished(page: EnginePage, url: String, title: String?) {
             if (tab().page !== page) return
-            tab().update(url = url, title = title)
-            host.onPageFinished(tab(), tab().displayUrl(url), title)
+            val effectiveUrl = page.url?.takeIf(String::isNotBlank) ?: url
+            if (effectiveUrl != "about:blank" || page.url == "about:blank") {
+                tab().update(url = effectiveUrl, title = title)
+            } else if (title != null) {
+                tab().update(title = title)
+            }
+            host.onPageFinished(tab(), tab().displayUrl(effectiveUrl), title)
         }
+        override fun onLocationChanged(page: EnginePage, url: String) {
+            if (tab().page !== page) return
+            tab().update(url = url)
+            host.onLocationChanged(tab(), tab().displayUrl(url))
+        }
+        override fun onRenderProcessGone(page: EnginePage, didCrash: Boolean): Boolean =
+            recoverRenderProcess(tab(), page)
         override fun onReceivedTitle(page: EnginePage, title: String) {
             if (tab().page !== page) return
             tab().update(title = title)
@@ -668,8 +818,12 @@ class TabController(
         override fun onProgressChanged(page: EnginePage, progress: Int) {
             if (tab().page === page) host.onProgressChanged(tab(), progress)
         }
-        override fun onDownload(url: String, userAgent: String?, contentDisposition: String?, mimeType: String?, size: Long, body: InputStream?) =
-            host.onDownload(tab(), url, userAgent, contentDisposition, mimeType, size, body)
+        override fun onDownload(page: EnginePage, url: String, userAgent: String?, contentDisposition: String?, mimeType: String?, size: Long, body: InputStream?) {
+            val currentTab = tab()
+            if (currentTab.page !== page) return
+            popUncommittedRetainedPage(currentTab)
+            host.onDownload(currentTab, url, userAgent, contentDisposition, mimeType, size, body)
+        }
         override fun onBridgeCommand(page: EnginePage, command: Int): Int = host.onBridgeCommand(tab(), command)
         override fun onBridgeDownload(page: EnginePage, url: String, name: String?, mime: String?) = host.onBridgeDownload(tab(), url, name, mime)
         override fun onBridgeMessage(page: EnginePage, token: String, json: String) = host.onBridgeMessage(tab(), token, json)
@@ -678,6 +832,7 @@ class TabController(
         override fun onBridgeAddon(page: EnginePage, id: String) = host.onBridgeAddon(tab(), id)
         override fun onInstalledAddonIds(page: EnginePage): String = host.installedAddonIds(tab())
         override fun onNavigationRequest(page: EnginePage, url: String, isRedirect: Boolean, isPopup: Boolean): Boolean {
+            if (tab().page !== page) return true
             if (host.onNavigationRequest(tab(), url)) return true
             // e8.i consumes a first-popup marker before N; handled schemes also precede N.
             if (isPopup || UrlResolver.isInternal(url) || UrlResolver.isExternalScheme(url) || url.startsWith("javascript:", true)) return false
@@ -691,16 +846,36 @@ class TabController(
             discardForwardPages(tab())
             return false
         }
-        override fun onExternalUrl(page: EnginePage, url: String) = host.onExternalUrl(tab(), url)
-        override fun onInternalUrl(page: EnginePage, url: String) = host.onInternalUrl(tab(), url)
-        override fun onError(page: EnginePage, error: LoadError) = host.onError(tab(), error)
-        override fun onHttpAuth(page: EnginePage, request: HttpAuthRequest) = host.onHttpAuth(tab(), request)
-        override fun onSslError(page: EnginePage, request: SslErrorRequest) = host.onSslError(tab(), request)
-        override fun onCreateWindow(source: EnginePage, request: PopupRequest) = host.onCreateWindow(tab(), request)
+        override fun onExternalUrl(page: EnginePage, url: String) {
+            if (tab().page !== page) return
+            popUncommittedRetainedPage(tab())
+            host.onExternalUrl(tab(), url)
+        }
+        override fun onInternalUrl(page: EnginePage, url: String) {
+            if (tab().page !== page) return
+            host.onInternalUrl(tab(), url)
+        }
+        override fun onError(page: EnginePage, error: LoadError) {
+            if (tab().page !== page) return
+            host.onError(tab(), error)
+        }
+        override fun onHttpAuth(page: EnginePage, request: HttpAuthRequest) {
+            if (tab().page !== page) { request.cancel(); return }
+            host.onHttpAuth(tab(), request)
+        }
+        override fun onSslError(page: EnginePage, request: SslErrorRequest) {
+            if (tab().page !== page) { request.cancel(); return }
+            host.onSslError(tab(), request)
+        }
+        override fun onCreateWindow(source: EnginePage, request: PopupRequest) {
+            if (tab().page !== source) { request.deny(); return }
+            host.onCreateWindow(tab(), request)
+        }
         override fun onCloseWindow(page: EnginePage) {
             tabs.values.firstOrNull { it.page === page }?.let { close(it.id) }
         }
         override fun onOpenScriptTab(page: EnginePage, url: String, active: Boolean, insert: Int) {
+            if (tab().page !== page) return
             // c8.s6.q.d uses an absolute insertion index, defaulting to after the selected tab.
             val index = if (insert in 0..tabs.size) insert else all.indexOfFirst { it.id == selectedId }.coerceAtLeast(0) + 1
             val created = createTab(url, select = active, loadInitialUrl = false)
@@ -718,8 +893,12 @@ class TabController(
         override fun onPermissionRequestCanceled(request: MediaPermissionRequest) = host.onPermissionRequestCanceled(tab(), request)
         override fun onShowFullscreen(request: FullscreenRequest) = host.onShowFullscreen(tab(), request)
         override fun onHideFullscreen() = host.onHideFullscreen(tab())
-        override fun onFormResubmission(page: EnginePage, request: FormResubmissionRequest) = host.onFormResubmission(tab(), request)
-        override fun onFileChooser(page: EnginePage, request: FileChooserRequest): Boolean = host.onFileChooser(tab(), request)
+        override fun onFormResubmission(page: EnginePage, request: FormResubmissionRequest) {
+            if (tab().page !== page) { request.cancel(); return }
+            host.onFormResubmission(tab(), request)
+        }
+        override fun onFileChooser(page: EnginePage, request: FileChooserRequest): Boolean =
+            if (tab().page !== page) false else host.onFileChooser(tab(), request)
     }
 
     companion object {

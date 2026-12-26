@@ -54,11 +54,12 @@ class PageController(
     private var defaultUserAgent: String? = null
     // Interception runs on the engine's network thread. Publish page context from main-thread callbacks.
     @Volatile private var currentPageUrl: String? = null
-    private var requestContextInitialized = false
+    @Volatile private var requestContextInitialized = false
     private var mediaPaused = false
     private var popupNavigationPending = false
-    private var popupReferer: String? = null
+    @Volatile private var popupReferer: String? = null
     private var popupRefererPending = false
+    private var navigationGeneration = 0
     private val interceptor = RequestInterceptor(context, preferences, siteConfiguration, filterEngine, allowBlockedPage,
         onRequestBlocked = { callbacks.onRequestBlocked(it) },
         onResourceRecorded = { hasMedia ->
@@ -92,11 +93,13 @@ class PageController(
         fun onResourceAvailabilityChanged(page: EnginePage, hasMedia: Boolean) = Unit
         fun onRequestBlocked(url: String) = Unit
         fun onPageFinished(page: EnginePage, url: String, title: String?) = Unit
+        fun onLocationChanged(page: EnginePage, url: String) = Unit
+        fun onRenderProcessGone(page: EnginePage, didCrash: Boolean): Boolean = false
         fun onReceivedTitle(page: EnginePage, title: String) = Unit
         fun onReceivedIcon(page: EnginePage, icon: Bitmap?) = Unit
         fun onReceivedTouchIconUrl(page: EnginePage, url: String) = Unit
         fun onProgressChanged(page: EnginePage, progress: Int) = Unit
-        fun onDownload(url: String, userAgent: String?, contentDisposition: String?, mimeType: String?, size: Long, body: InputStream? = null) = Unit
+        fun onDownload(page: EnginePage, url: String, userAgent: String?, contentDisposition: String?, mimeType: String?, size: Long, body: InputStream? = null) = Unit
         fun onNavigationRequest(page: EnginePage, url: String, isRedirect: Boolean, isPopup: Boolean): Boolean = false
         fun onExternalUrl(page: EnginePage, url: String) = Unit
         fun onInternalUrl(page: EnginePage, url: String) = onExternalUrl(page, url)
@@ -152,7 +155,7 @@ class PageController(
                     "attachment; filename*=UTF-8''" + java.net.URLEncoder.encode(name, "UTF-8").replace("+", "%20")
                 val mime = name.substringAfterLast('.', "").takeIf { it.isNotEmpty() }
                     ?.let { dev.ujhhgtg.via.downloads.DownloadMimeTypes.mime(it, "application/octet-stream") }
-                callbacks.onDownload(url, page.userAgent, disposition, mime, 0)
+                callbacks.onDownload(page, url, page.userAgent, disposition, mime, 0)
             }
             override fun onOpenTab(url: String, active: Boolean, insert: Int) {
                 if (url.isNotEmpty()) callbacks.onOpenScriptTab(page, url, active, insert)
@@ -198,6 +201,10 @@ class PageController(
     }
 
     fun load(url: String, referer: String? = null) {
+        if (page.isDestroyed) return
+        navigationGeneration++
+        requestContextInitialized = true
+        currentPageUrl = url
         applyPageSettings(url)
         // r4.d.H -> t4.b.setReferer retains the preceding document for p4.j's
         // first interception, independently of the one-shot HTTP Referer header.
@@ -254,7 +261,7 @@ class PageController(
             return mapOf(0 to (setup + start), 1 to injection.sources(url, 1, includeStartScripts = false, inlineResources = true),
                 2 to injection.sources(url, 2), 4 to injection.sources(url, 4))
         }
-        override fun onDocumentPhase(phase: Int) { injection.inject(page, phase) }
+        override fun onDocumentPhase(phase: Int) { injection.inject(page, phase, currentPageUrl) }
         override fun onPageStarted(url: String) {
             resourceLog.startPage()
             callbacks.onResourceAvailabilityChanged(page, false)
@@ -267,7 +274,7 @@ class PageController(
             if (url.startsWith("http") && preferences.disableWebRtc) {
                 page.evaluate("(function(){var a=window;try{delete a.RTCPeerConnection,delete a.webkitRTCPeerConnection,delete a.mozRTCPeerConnection}catch(b){}})();")
             }
-            installDocumentCoordinator()
+            installDocumentCoordinator(url)
         }
 
         override fun onPageFinished(url: String) {
@@ -275,20 +282,34 @@ class PageController(
             callbacks.onPageFinished(page, url, page.title)
         }
 
+        override fun onLocationChanged(url: String) {
+            requestContextInitialized = true
+            currentPageUrl = url
+            callbacks.onLocationChanged(page, url)
+        }
+
+        override fun onRenderProcessGone(didCrash: Boolean): Boolean =
+            callbacks.onRenderProcessGone(page, didCrash)
+
         override fun onProgressChanged(progress: Int) = callbacks.onProgressChanged(page, progress)
         override fun onReceivedTitle(title: String) = callbacks.onReceivedTitle(page, title)
         override fun onReceivedIcon(icon: Bitmap?) = callbacks.onReceivedIcon(page, icon)
         override fun onReceivedTouchIconUrl(url: String) = callbacks.onReceivedTouchIconUrl(page, url)
 
         override fun onRequest(request: ResourceRequest): InterceptDecision {
-            // p4.j.b seeds the first interception from the popup's referer until onPageStarted.
-            if (!requestContextInitialized) {
+            // Main-frame requests arrive before onPageStarted; publish the destination top URL
+            // immediately so ad-blocking and bypass decisions evaluate against the new document.
+            if (request.isMainFrame && request.url.isNotBlank()) {
+                requestContextInitialized = true
+                currentPageUrl = request.url
+            } else if (!requestContextInitialized) {
+                // p4.j.b seeds the first interception from the popup's referer until onPageStarted.
                 requestContextInitialized = true
                 currentPageUrl = popupReferer
             }
             val topUrl = currentPageUrl
             val rangeFromStart = request.headers["Range"]?.startsWith("bytes=0-") == true
-            return interceptor.intercept(request.url, topUrl, rangeFromStart) { request.toFilterRequest(topUrl) }
+            return interceptor.intercept(request.url, topUrl, rangeFromStart, request.isMainFrame) { request.toFilterRequest(topUrl) }
         }
 
         override fun onUrlRequest(url: String): InterceptDecision? = interceptor.injectedResource(url)
@@ -297,7 +318,7 @@ class PageController(
             handleNavigation(url, mainFrame, isRedirect)
 
         override fun onDownload(url: String, userAgent: String?, contentDisposition: String?, mimeType: String?, size: Long, body: InputStream?) =
-            callbacks.onDownload(url, userAgent, contentDisposition, mimeType, size, body)
+            callbacks.onDownload(page, url, userAgent, contentDisposition, mimeType, size, body)
         override fun onError(error: LoadError) = callbacks.onError(page, error)
         override fun onHttpAuth(request: HttpAuthRequest) = callbacks.onHttpAuth(page, request)
         override fun onSslError(request: SslErrorRequest) = callbacks.onSslError(page, request)
@@ -324,8 +345,8 @@ class PageController(
     private fun handleNavigation(url: String, mainFrame: Boolean = true, isRedirect: Boolean = false): Boolean {
         if (url.isBlank()) return false
         // s6.g9 installs its page-redirection interceptor before e8.i's
-        // popup/site/retained-history decisions, including engine callbacks.
-        if (callbacks.onNavigationRequest(page, url, isRedirect, popupNavigationPending)) return true
+        // popup/site/retained-history decisions, only for top-level navigations.
+        if (mainFrame && callbacks.onNavigationRequest(page, url, isRedirect, popupNavigationPending)) return true
         // e8.i.E consumes c8.s6.f5's first-navigation marker. Chromium needs one
         // explicit reload when an existing site record changes the popup's UA.
         if (mainFrame && popupNavigationPending) {
@@ -336,7 +357,9 @@ class PageController(
                 if (site != null && !site.isEmpty) {
                     val customAgent = site.userAgentChoice != -1000 || !site.customUserAgent.isNullOrEmpty() || site.overrides(8)
                     if (customAgent) {
+                        val generation = navigationGeneration
                         page.view.postDelayed({
+                            if (page.isDestroyed || navigationGeneration != generation) return@postDelayed
                             page.stopLoading()
                             load(url, popupReferer)
                         }, 20L)
@@ -347,7 +370,7 @@ class PageController(
                 return false
             }
         }
-        if (UrlResolver.isInternal(url)) {
+        if (mainFrame && UrlResolver.isInternal(url)) {
             callbacks.onInternalUrl(page, url)
             return true
         }
@@ -422,8 +445,8 @@ class PageController(
     }
 
     /** c8.s6.L and i6.s/r: JavaScript announces phases; native policy decides each injection. */
-    private fun installDocumentCoordinator() = injection.installCoordinator(page, page.id)
+    private fun installDocumentCoordinator(url: String) = injection.installCoordinator(page, page.id, url)
 
     /** c8.s6.va: native action101 runAt=1(head),2(DOMContentLoaded),4(load). */
-    fun injectDocumentPhase(runAt: Int): Boolean = injection.inject(page, runAt)
+    fun injectDocumentPhase(runAt: Int): Boolean = injection.inject(page, runAt, currentPageUrl)
 }
