@@ -104,7 +104,6 @@ dependencies {
     implementation(libs.androidx.viewpager2)
     implementation(libs.androidx.customview)
     implementation(libs.androidx.dynamicanimation)
-    implementation(libs.androidx.biometric)
 
     implementation(libs.okhttp)
     implementation(platform(libs.ktor.bom))

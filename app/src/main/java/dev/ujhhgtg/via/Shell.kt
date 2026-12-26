@@ -97,7 +97,6 @@ open class Shell : ViaActivity() {
     fun openPage(action: String) {
         when (action.substringBefore(':')) {
             "homepage_customization" -> navigate(dev.ujhhgtg.via.home.HomeCustomizationFragment())
-            "password_manager" -> navigate(dev.ujhhgtg.via.passwords.PasswordManagerFragment())
             "site_conf" -> navigate(dev.ujhhgtg.via.sites.GlobalSiteSettingsFragment())
             "user_syns" -> navigate(dev.ujhhgtg.via.sync.SyncSettingsFragment())
             else -> openSettings(action)

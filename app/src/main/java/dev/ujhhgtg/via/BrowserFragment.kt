@@ -27,7 +27,6 @@ import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
 import android.webkit.MimeTypeMap
 import android.webkit.URLUtil
-import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -75,7 +74,6 @@ import dev.ujhhgtg.via.data.SiteConfigurationRepository
 import dev.ujhhgtg.via.downloads.DownloadCoordinator
 import dev.ujhhgtg.via.downloads.DownloadRequest
 import dev.ujhhgtg.via.downloads.DownloadsFragment
-import dev.ujhhgtg.via.passwords.PasswordFormController
 import dev.ujhhgtg.via.platform.CustomTabToolbar
 import dev.ujhhgtg.via.reader.ReadAloudController
 import dev.ujhhgtg.via.reader.ReadAloudDialog
@@ -142,10 +140,8 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
     private lateinit var favorites: FavoritesRepository
     private lateinit var sessions: SessionRepository
     private lateinit var siteConfigurations: SiteConfigurationRepository
-    private lateinit var passwordForms: PasswordFormController
     private lateinit var adMarker: dev.ujhhgtg.via.tools.AdMarker
     private lateinit var gameMode: dev.ujhhgtg.via.tools.GameModeController
-    private var passwordAssist: View? = null
     private var customChrome: CustomTabToolbar? = null
     private val customMode: Boolean get() = host.intent.getBooleanExtra("CUSTOM_TAB", false)
     private lateinit var downloader: DownloadCoordinator
@@ -236,7 +232,6 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
     private val worker = Executors.newSingleThreadExecutor()
     private var pendingRequest = 0
     private val activityResult = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        if (passwordForms.onActivityResult(pendingRequest, result.resultCode)) return@registerForActivityResult
         menuSettings?.onActivityResult(pendingRequest, result.resultCode, result.data)
     }
     private val fileChooser = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -317,7 +312,6 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
         privacyPolicy = dev.ujhhgtg.via.browser.BrowserPrivacyPolicy(preferences, siteConfigurations::get)
         downloader = DownloadCoordinator.get(host)
         downloadFeedback = dev.ujhhgtg.via.downloads.DownloadFeedback(host, this, { isVisible }, ::showDownloads)
-        passwordForms = PasswordFormController(host, ::launchForResult, ::showPasswordAssist)
         adMarker = dev.ujhhgtg.via.tools.AdMarker(host) { if (::tabs.isInitialized) reloadTabPreferences() }
         adMarker.presentPanel = ::showAdMarkerPanel
         adMarker.dismissPanel = {
@@ -1040,7 +1034,6 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
         refreshGeneratedDocuments()
         tabs.applyNightTheme(night)
         GeneratedDocumentState.clear(GeneratedDocumentState.PAGE_SETTINGS)
-        if (passwordAssist != null) currentWebView()?.let { showPasswordAssist(it, true) }
         // c8.f8.setNightModeEnabled recreates the fixed two-colour progress drawable.
         progress.progressDrawable.constantState?.newDrawable(resources)?.let { progress.progressDrawable = it }
         if (!preferences.forceDarkPages) {
@@ -1243,7 +1236,6 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
             browserHost.addView(web, 0, FrameLayout.LayoutParams(-1, -1))
         }
         for (i in browserHost.childCount - 1 downTo 0) if (browserHost.getChildAt(i) !== web) browserHost.removeViewAt(i)
-        passwordAssist = null
         tab?.let { installContextMenu(it); installPageGestures(it) }
         updateChrome()
         tab?.let { active ->
@@ -1778,16 +1770,6 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
                 dev.ujhhgtg.via.browser.ResourceDocument.isInternalPage(host, it)
             }
             PageScriptsDialogFragment.newInstance(url, menus.toString()).show(childFragmentManager, "page_scripts")
-        }
-    }
-
-    private fun showPasswordAssist(webView: dev.ujhhgtg.via.engine.EnginePage, visible: Boolean) {
-        if (!::browserHost.isInitialized || currentWebView() !== webView) return
-        passwordAssist?.let { browserHost.removeView(it) }; passwordAssist = null
-        if (visible) {
-            val button = Button(host).apply { text = text(R.string.fill_password); isAllCaps = false; setOnClickListener { passwordForms.choose(webView) } }
-            passwordAssist = button
-            browserHost.addView(button, FrameLayout.LayoutParams(-2, dp(48), Gravity.END or Gravity.BOTTOM).apply { rightMargin = dp(12); bottomMargin = dp(8) })
         }
     }
 
@@ -2919,14 +2901,13 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
             }
         }
         override fun onPageCreated(tab: BrowserTab) {
-            passwordForms.attach(tab.page, tabs.bridgeSecret); adMarker.attach(tab.page, tabs.bridgeSecret)
+            adMarker.attach(tab.page, tabs.bridgeSecret)
             installSelectionActions(tab.page)
         }
         override fun onPageStarted(tab: BrowserTab, url: String) {
             localNetworkErrorChecks.remove(tab.page)
             pageColors.onPageStarted(tab.page, tab.page.url ?: url)
             adMarker.onPageStarted(tab.page)
-            showPasswordAssist(tab.page, false)
             if (current()?.id == tab.id) updateChrome()
         }
         override fun onPageFinished(tab: BrowserTab, url: String, title: String?) {
@@ -3012,7 +2993,7 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
         }
         override fun onBridgeMessage(tab: BrowserTab, token: String, json: String) {
             val message = runCatching { JSONObject(json) }.getOrNull() ?: return
-            if (passwordForms.handleMessage(tab.page, message) || adMarker.handleMessage(tab.page, message)) return
+            if (adMarker.handleMessage(tab.page, message)) return
             when (message.optInt("action")) {
                 101 -> {
                     val runAt = message.optInt("runAt")
@@ -3212,7 +3193,7 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
     /** c8.s6.cb/h4 delegates to the original c8.gb custom sign-in fragment. */
     private fun showHttpAuth(handler: dev.ujhhgtg.via.engine.HttpAuthRequest) {
         val host = handler.host
-        val key = dev.ujhhgtg.via.passwords.HttpAuthDialogFragment.RESULT
+        val key = dev.ujhhgtg.via.browser.HttpAuthDialogFragment.RESULT
         parentFragmentManager.setFragmentResultListener(key, viewLifecycleOwner) { _, result ->
             val username = result.getString("username").orEmpty()
             val password = result.getString("password").orEmpty()
@@ -3220,11 +3201,10 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
             else {
                 handler.proceed(username, password)
                 httpAuthorization[host] = dev.ujhhgtg.via.common.basicAuthorization(username, password)
-                passwordForms.offer("https://$host", username, password)
             }
             parentFragmentManager.clearFragmentResultListener(key)
         }
-        dev.ujhhgtg.via.passwords.HttpAuthDialogFragment.newInstance("https://$host")
+        dev.ujhhgtg.via.browser.HttpAuthDialogFragment.newInstance()
             .show(parentFragmentManager, "HttpAuthDialog")
     }
 
@@ -3663,7 +3643,7 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
         networkMonitor = null
         if (readAloudTaskId != null) readAloudController?.stop()
         if (::toolbarColors.isInitialized) toolbarColors.cancelAnimation()
-        menuSettings?.close(); adMarker.close(); passwordForms.dispose()
+        menuSettings?.close(); adMarker.close()
         fileCallback?.cancel(); fileCallback = null
         pendingPermission?.deny(); pendingPermission = null
         if (::tabs.isInitialized) tabs.destroy()

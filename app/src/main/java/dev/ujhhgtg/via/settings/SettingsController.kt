@@ -25,8 +25,6 @@ import dev.ujhhgtg.via.data.BookmarkRepository
 import dev.ujhhgtg.via.data.BrowserDataBackup
 import dev.ujhhgtg.via.data.BrowserDatabase
 import dev.ujhhgtg.via.data.BrowserPreferences
-import dev.ujhhgtg.via.passwords.PasswordAuthenticator
-import dev.ujhhgtg.via.passwords.PasswordRepository
 import dev.ujhhgtg.via.ui.ViaToast
 import dev.ujhhgtg.via.ui.dialog.ViaDialog
 import java.io.File
@@ -49,11 +47,8 @@ class SettingsController(
     private val importBackupRequest = 4105
     private val exportBackupRequest = 4106
     private var backupSections = 31
-    private var backupPassword: String? = null
-    private val passwordAuthenticator by lazy { PasswordAuthenticator(activity, launchForResult) }
     private val scriptStore by lazy { ScriptStore(this) }
     private var closed = false
-    private var awaitingAuthentication = false
     private var transferDialog: ViaDialog? = null
     private var requestedOrientation: Int
         get() = activity.requestedOrientation
@@ -72,13 +67,11 @@ class SettingsController(
         if (closed) return
         closed = true
         transferDialog?.dismiss()
-        passwordAuthenticator.dispose()
         scriptStore.close()
         database.close()
     }
 
     fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
-        if (awaitingAuthentication && passwordAuthenticator.onActivityResult(requestCode, resultCode)) return true
         if (requestCode != chooseDirectoryRequest && requestCode != importBookmarksRequest &&
             requestCode != exportBookmarksRequest && requestCode != importBackupRequest &&
             requestCode != exportBackupRequest) return false
@@ -301,34 +294,15 @@ class SettingsController(
     }, importBackupRequest)
 
     private fun exportBackupOptions() {
-        val labels = arrayOf(getString(R.string.action_bookmarks), getString(R.string.action_favorites), getString(R.string.action_history), getString(R.string.recently_closed_tabs), getString(R.string.settings), getString(R.string.passwords))
-        val masks = intArrayOf(2, 4, 8, 16, 1, 32)
+        val labels = arrayOf(getString(R.string.action_bookmarks), getString(R.string.action_favorites), getString(R.string.action_history), getString(R.string.recently_closed_tabs), getString(R.string.settings))
+        val masks = intArrayOf(2, 4, 8, 16, 1)
         ViaDialog(activity).title(R.string.export_data).multipleChoice(labels, intArrayOf(0, 1, 2, 3, 4))
             .negative(android.R.string.cancel).positive(android.R.string.ok) { _, result ->
                 val selected = result.selected ?: return@positive
                 if (selected.isEmpty()) return@positive
                 backupSections = selected.fold(0) { mask, index -> mask or masks[index] }
-                if (backupSections and 32 != 0 && PasswordRepository.get(this).list().isEmpty()) backupSections = backupSections and 32.inv()
                 if (backupSections == 0) return@positive
-                backupPassword = null
-                if (backupSections and 32 == 0) exportBackupRequest()
-                else {
-                    awaitingAuthentication = true
-                    passwordAuthenticator.authenticate(getString(R.string.export_data), getString(R.string.unlock_device_to_export_data),
-                        onCancel = { awaitingAuthentication = false }) {
-                        awaitingAuthentication = false
-                        backupPasswordDialog(exporting = true) { password -> backupPassword = password; exportBackupRequest() }
-                    }
-                }
-            }.show()
-    }
-
-    private fun backupPasswordDialog(exporting: Boolean, accepted: (String) -> Unit) {
-        ViaDialog(activity).title(if (exporting) R.string.enter_password else R.string.password_required)
-            .message(if (exporting) R.string.enter_password_for_exporting_data else R.string.password_required_for_importing_data)
-            .input("", getString(R.string.hint_password), 1)
-            .negative(android.R.string.cancel).positive(android.R.string.ok) { _, result ->
-                accepted(result.edit?.firstOrNull().orEmpty().ifEmpty { "3_=cZHGxZ#FZgZA@" })
+                exportBackupRequest()
             }.show()
     }
 
@@ -344,32 +318,19 @@ class SettingsController(
     }, exportBackupRequest)
 
     private fun exportBackup(uri: Uri) {
-        val password = backupPassword
-        backupPassword = null
         val sections = backupSections
         runTransfer(exporting = true, work = {
             BrowserDatabase(applicationContext).use { db ->
                 val extraEntries = linkedMapOf<String, ByteArray>()
                 if (sections and 1 != 0) extraEntries.putAll(SettingsRecordsCodec(applicationContext, db).exportArchiveEntries())
-                if (sections and 32 != 0) extraEntries.putAll(PasswordRepository.get(applicationContext).exportEncrypted(requireNotNull(password)))
                 contentResolver.openOutputStream(uri)?.use { BrowserDataBackup(db).exportZip(it, extraEntries, sections) } != null
             }
         }) { success -> if (success) ViaToast.makeText(this, getString(R.string.data_exported_successfully), ViaToast.LENGTH_SHORT).show() }
     }
 
-    private fun importBackup(uri: Uri) {
-        val encrypted = runCatching {
-            contentResolver.openInputStream(uri)?.use { input -> java.util.zip.ZipInputStream(input).use { zip ->
-                var found = false
-                while (true) { val entry = zip.nextEntry ?: break; if (!entry.isDirectory && entry.name.endsWith(".enc")) { found = true; break }; zip.closeEntry() }
-                found
-            } } ?: false
-        }.getOrDefault(false)
-        if (encrypted) backupPasswordDialog(exporting = false) { performBackupImport(uri, it) }
-        else performBackupImport(uri, null)
-    }
+    private fun importBackup(uri: Uri) = performBackupImport(uri)
 
-    private fun performBackupImport(uri: Uri, password: String?) = runTransfer(work = {
+    private fun performBackupImport(uri: Uri) = runTransfer(work = {
         var name: String? = null
         var size = 0L
         if (uri.scheme.equals("file", true)) {
@@ -385,10 +346,6 @@ class SettingsController(
                     val entries = linkedMapOf<String, ByteArray>()
                     BrowserDataBackup(db).importZip(input) { file, bytes -> entries[file] = bytes }
                     entries["settings.txt"]?.let { require(SettingsRecordsCodec(applicationContext, db).importRecords(it.toString(Charsets.UTF_8), entries = entries)) }
-                    if (password != null && entries.containsKey("info.enc") && entries.containsKey("pass.enc")) {
-                        runCatching { PasswordRepository.get(applicationContext).importEncrypted(entries.getValue("info.enc"), entries.getValue("pass.enc"), password) }
-                            .onFailure { runOnUiThread { ViaToast.makeText(this, getString(R.string.wrong_psw), ViaToast.LENGTH_LONG).show() } }
-                    }
                     true
                 } else {
                     val source = input.bufferedReader().use { it.lineSequence().joinToString("") }

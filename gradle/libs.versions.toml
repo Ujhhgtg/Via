@@ -12,7 +12,6 @@ androidx-dynamicanimation = "1.0.0"
 androidx-webkit = "1.17.1"
 # Pinned exactly: GeckoView has no compatibility guarantees between builds.
 geckoview = "159.0.20261022150525"
-androidx-biometric = "1.1.0"
 
 okhttp = "5.5.0"
 ktor = "3.6.0"
@@ -35,7 +34,6 @@ androidx-customview = { module = "androidx.customview:customview", version.ref =
 androidx-dynamicanimation = { module = "androidx.dynamicanimation:dynamicanimation", version.ref = "androidx-dynamicanimation" }
 androidx-webkit = { module = "androidx.webkit:webkit", version.ref = "androidx-webkit" }
 geckoview-arm64 = { module = "org.mozilla.geckoview:geckoview-arm64-v8a", version.ref = "geckoview" }
-androidx-biometric = { module = "androidx.biometric:biometric", version.ref = "androidx-biometric" }
 
 ktor-bom = { module = "io.ktor:ktor-bom", version.ref = "ktor" }
 ktor-client-core = { module = "io.ktor:ktor-client-core" }

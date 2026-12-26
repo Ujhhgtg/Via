@@ -77,7 +77,6 @@ internal class DocumentInjection(
             source.append(documentScripts.source("print"))
             source.append(documentScripts.source("notification"))
             if (flags and 1073741824 == 0) source.append(documentScripts.source("vibration"))
-            source.append(documentScripts.passwordCapture(secret))
             val font = preferences.uiFont
             if (font.isNotEmpty()) {
                 if (inlineResources) {

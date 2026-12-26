@@ -67,7 +67,6 @@ class GeneralSettingsFragment : SettingsListFragment() {
             SettingsRow(3, getString(R.string.clear_data)),
             SettingsRow(4, getString(R.string.block_ads)),
             SettingsRow(5, getString(R.string.site_conf)),
-            SettingsRow(36, getString(R.string.password_manager)),
             SettingsRow(6, getString(R.string.action_night)),
             SettingsRow(30, getString(R.string.reader_mode)),
             SettingsRow(32, getString(R.string.toolbars_settings)),
@@ -177,7 +176,6 @@ class GeneralSettingsFragment : SettingsListFragment() {
             32 -> shell.openPage("toolbars_settings")
             33 -> { preferences.showUndoCloseTab = !(row as SettingsToggleRow).checked; refreshRows() }
             35 -> shell.openPage("font")
-            36 -> shell.openPage("password_manager")
             37 -> shell.openPage("customize_context_menu")
         }
     }

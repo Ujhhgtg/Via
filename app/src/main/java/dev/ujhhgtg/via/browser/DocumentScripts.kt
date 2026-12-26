@@ -19,8 +19,6 @@ internal class DocumentScripts(private val context: Context) {
         else -> source("clipboard-patch")
     }
     fun downloadLinks(secret: String) = source("download-links").replace("\"__SECRET__\"", JSONObject.quote(secret))
-    fun passwordCapture(secret: String) = context.assets.open("passwords/capture.js").bufferedReader().use { it.readText() }
-        .replace("\"__SECRET__\"", JSONObject.quote(secret))
     fun marker(secret: String) = context.assets.open("tools/ad-marker.js").bufferedReader().use { it.readText() }
         .replace("\"__VIA_MARKER_SECRET__\"", JSONObject.quote(secret))
     fun font(name: String) = source("font").replace("__PATH__", "/$name")
