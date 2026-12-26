@@ -10,14 +10,27 @@
   let commands = {};
   let addons = "[]";
   let xhrToken;
-  const cache = new ViaGmCache((message, secret) => port.postMessage({ type: "gm", message, secret }),
-    details => viaSyncRequest(details, page, xhrToken),
+  const cache = new ViaGmCache(
+    (message, secret) => port.postMessage({ type: "gm", message, secret }),
+    (details) => viaSyncRequest(details, page, xhrToken),
     (identifier, name, value, oldValue, remote, notifyName) => {
       if (!notifyName) return;
       const raw = value === null ? null : String(value);
       const oldRaw = oldValue === null ? null : String(oldValue);
-      run(notifyName + "(" + page.JSON.stringify(name) + "," + page.JSON.stringify(raw) + "," + page.JSON.stringify(oldRaw) + "," + (remote ? "true" : "false") + ")");
-    });
+      run(
+        notifyName +
+          "(" +
+          page.JSON.stringify(name) +
+          "," +
+          page.JSON.stringify(raw) +
+          "," +
+          page.JSON.stringify(oldRaw) +
+          "," +
+          (remote ? "true" : "false") +
+          ")",
+      );
+    },
+  );
   let initialized = false;
 
   function initialize(message) {
@@ -27,11 +40,20 @@
     addons = message.addons || "[]";
     cache.reset(message.gm);
     xhrToken = message.xhrToken;
-    if (topLevel && message.registration) browser.runtime.sendMessage({ type: "injected", registration: message.registration });
-    if (topLevel && message.page) browser.runtime.sendMessage({ type: "page", page: message.page });
+    if (topLevel && message.registration)
+      browser.runtime.sendMessage({
+        type: "injected",
+        registration: message.registration,
+      });
+    if (topLevel && message.page)
+      browser.runtime.sendMessage({ type: "page", page: message.page });
     function phase(number) {
       for (const code of message.phases?.[number] || []) {
-        try { run(code); } catch (error) { console.warn("via: injection failed", error); }
+        try {
+          run(code);
+        } catch (error) {
+          console.warn("via: injection failed", error);
+        }
       }
       if (number) port.postMessage({ type: "phase", phase: number });
     }
@@ -40,13 +62,20 @@
     if (document.head) phase(1);
     else {
       const observer = new MutationObserver(() => {
-        if (document.head) { observer.disconnect(); phase(1); }
+        if (document.head) {
+          observer.disconnect();
+          phase(1);
+        }
       });
       observer.observe(document, { childList: true, subtree: true });
     }
-    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", () => phase(2), { once: true });
+    if (document.readyState === "loading")
+      document.addEventListener("DOMContentLoaded", () => phase(2), {
+        once: true,
+      });
     else phase(2);
-    if (document.readyState !== "complete") window.addEventListener("load", () => phase(4), { once: true });
+    if (document.readyState !== "complete")
+      window.addEventListener("load", () => phase(4), { once: true });
     else phase(4);
   }
 
@@ -69,7 +98,11 @@
     try {
       return stringify(page.eval(code));
     } catch (error) {
-      if (!(error instanceof EvalError) && !String(error).includes("Content Security Policy")) throw error;
+      if (
+        !(error instanceof EvalError) &&
+        !String(error).includes("Content Security Policy")
+      )
+        throw error;
     }
     const result = window.eval(code);
     try {
@@ -89,15 +122,24 @@
         } catch (error) {
           console.warn("via: evaluation failed", error);
         }
-        if (message.id) port.postMessage({ type: "result", id: message.id, value });
+        if (message.id)
+          port.postMessage({ type: "result", id: message.id, value });
         break;
       }
       case "state":
-        if (topLevel && message.page) browser.runtime.sendMessage({ type: "page", page: message.page });
+        if (topLevel && message.page)
+          browser.runtime.sendMessage({ type: "page", page: message.page });
         initialize(message);
         break;
       case "value":
-        cache.update(message.script, message.name, message.value === undefined || message.value === null ? null : String(message.value), !!message.remote);
+        cache.update(
+          message.script,
+          message.name,
+          message.value === undefined || message.value === null
+            ? null
+            : String(message.value),
+          !!message.remote,
+        );
         break;
     }
   });
@@ -107,14 +149,26 @@
   }
 
   const via = new page.Object();
-  exportFunction((command) => {
-    const value = command | 0;
-    port.postMessage({ type: "cmd", command: value });
-    return commands[value] | 0;
-  }, via, { defineAs: "cmd" });
-  exportFunction((token, url, data) => call("download", token, url, data), via, { defineAs: "download" });
-  exportFunction((token, json) => call("postMessage", token, json), via, { defineAs: "postMessage" });
-  exportFunction((url, selector) => call("record", url, selector), via, { defineAs: "record" });
+  exportFunction(
+    (command) => {
+      const value = command | 0;
+      port.postMessage({ type: "cmd", command: value });
+      return commands[value] | 0;
+    },
+    via,
+    { defineAs: "cmd" },
+  );
+  exportFunction(
+    (token, url, data) => call("download", token, url, data),
+    via,
+    { defineAs: "download" },
+  );
+  exportFunction((token, json) => call("postMessage", token, json), via, {
+    defineAs: "postMessage",
+  });
+  exportFunction((url, selector) => call("record", url, selector), via, {
+    defineAs: "record",
+  });
   exportFunction((id) => call("addon", id), via, { defineAs: "addon" });
   exportFunction((value) => call("toast", value), via, { defineAs: "toast" });
   exportFunction(() => addons, via, { defineAs: "getInstalledAddonID" });
@@ -124,15 +178,24 @@
   window.via_page = via;
 
   const gm = new page.Object();
-  exportFunction((message, secret) => cache.call(text(message), text(secret)), gm, { defineAs: "call" });
+  exportFunction(
+    (message, secret) => cache.call(text(message), text(secret)),
+    gm,
+    { defineAs: "call" },
+  );
   page.via_gm = gm;
   window.via_gm = gm;
 
   async function reportIcons() {
-    const touch = document.querySelector('link[rel~="apple-touch-icon"],link[rel~="apple-touch-icon-precomposed"]');
+    const touch = document.querySelector(
+      'link[rel~="apple-touch-icon"],link[rel~="apple-touch-icon-precomposed"]',
+    );
     if (touch) port.postMessage({ type: "touchIcon", url: touch.href });
-    const icon = document.querySelector('link[rel~="icon"]')?.href ||
-      (/^https?:$/.test(location.protocol) ? new URL("/favicon.ico", location.href).href : null);
+    const icon =
+      document.querySelector('link[rel~="icon"]')?.href ||
+      (/^https?:$/.test(location.protocol)
+        ? new URL("/favicon.ico", location.href).href
+        : null);
     if (!icon) return;
     try {
       const response = await fetch(icon, { credentials: "include" });
@@ -140,12 +203,18 @@
       const blob = await response.blob();
       if (blob.size > 512 * 1024) return;
       const reader = new FileReader();
-      reader.onload = () => port.postMessage({ type: "icon", data: reader.result.split(",")[1] });
+      reader.onload = () =>
+        port.postMessage({ type: "icon", data: reader.result.split(",")[1] });
       reader.readAsDataURL(blob);
-    } catch (_) { /* An icon failure must not affect the document. */ }
+    } catch (_) {
+      /* An icon failure must not affect the document. */
+    }
   }
   if (topLevel) {
-    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", reportIcons, { once: true });
+    if (document.readyState === "loading")
+      document.addEventListener("DOMContentLoaded", reportIcons, {
+        once: true,
+      });
     else reportIcons();
   }
   globalThis.viaInitialize = initialize;
