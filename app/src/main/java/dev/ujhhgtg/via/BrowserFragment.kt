@@ -741,6 +741,8 @@ class BrowserFragment : Fragment(), BrowserMenuDialog.Host, dev.ujhhgtg.via.ui.F
                         fullscreen = fullscreen,
                         edgeToEdgeStatusBar = preferences.edgeToEdgeStatusBar,
                         engine = engineInsets,
+                        topOcclusion = if (::browserLayout.isInitialized) browserLayout.visibleTopHeight else 0,
+                        bottomOcclusion = if (::browserLayout.isInitialized) browserLayout.visibleBottomHeight else 0,
                     ),
                 )
                 view.setPadding(0, 0, 0, 0)

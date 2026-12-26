@@ -156,4 +156,29 @@ class BrowserInsetsPolicyTest {
         assertEquals(0, p136.webViewImeBottom)
         assertEquals(0, p136.contentPadding.bottom)
     }
+
+    @Test fun partialBottomOcclusion_transitionsSafeAreaInsetSmoothlyOnWebView144() {
+        // Bottom toolbar (144px) + gesture nav (64px) = 208px when fully shown.
+        val aboveNav = BrowserInsetsPolicy.resolve(
+            portraitGesture.copy(hasBottomToolbar = true, bottomOcclusion = 120),
+        )
+        assertEquals(0, aboveNav.webViewNavBar.bottom)
+        assertEquals(0, aboveNav.minContentBottom)
+
+        // Last phase as bottom toolbar slides below the 64px gesture bar height.
+        val insideNav = BrowserInsetsPolicy.resolve(
+            portraitGesture.copy(hasBottomToolbar = true, bottomOcclusion = 24),
+        )
+        assertEquals(40, insideNav.webViewNavBar.bottom)
+        assertEquals(0, insideNav.contentPadding.bottom)
+        assertEquals(0, insideNav.minContentBottom)
+
+        // On WebView <144, minContentBottom holds steady at 64px so content never dips under nav bar.
+        val legacyInsideNav = BrowserInsetsPolicy.resolve(
+            portraitGesture.copy(hasBottomToolbar = true, bottomOcclusion = 24, engine = wv140),
+        )
+        assertEquals(0, legacyInsideNav.webViewNavBar.bottom)
+        assertEquals(40, legacyInsideNav.contentPadding.bottom)
+        assertEquals(64, legacyInsideNav.minContentBottom)
+    }
 }

@@ -1,5 +1,8 @@
 package dev.ujhhgtg.via.ui
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Color
 import android.view.Gravity
@@ -9,8 +12,7 @@ import android.view.animation.PathInterpolator
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.RelativeLayout
-import androidx.core.view.isNotEmpty
-import androidx.core.view.isVisible
+import kotlin.math.roundToInt
 
 /** c8.f8 canvas plus c8.s6.Ka/ub/fb/U8 chrome placement and viewport policy. */
 class BrowserLayout(context: Context) : FrameLayout(context) {
@@ -35,12 +37,17 @@ class BrowserLayout(context: Context) : FrameLayout(context) {
     private var topInsetPadding = BrowserInsetsPolicy.EdgeInsets.ZERO
     private var bottomInsetPadding = BrowserInsetsPolicy.EdgeInsets.ZERO
     private var contentInsetPadding = BrowserInsetsPolicy.EdgeInsets.ZERO
+    private var minContentTop: Int = 0
+    private var minContentBottom: Int = 0
     private var searchStripView: View? = null
+    private var toolbarAnimator: ValueAnimator? = null
+    /** 1f = fully shown, 0f = fully hidden; drives toolbars and content bounds in lockstep. */
+    private var toolbarProgress: Float = 1f
+    private var lastDispatchedTopInsetOverlap: Int = -1
+    private var lastDispatchedBottomInsetOverlap: Int = -1
 
     var toolbarsShown: Boolean = true
         private set
-    private var settledToolbarsShown: Boolean = true
-    private var animatingToolbars: Boolean = false
     var usesOverlayViewport: Boolean = false
         private set
     val mode: Int get() = geometry.mode
@@ -48,14 +55,16 @@ class BrowserLayout(context: Context) : FrameLayout(context) {
     val bottomHeight: Int get() = geometry.bottomHeight
     val effectiveTopHeight: Int get() = if (topHeight > 0) topHeight + topInsetPadding.top else 0
     val effectiveBottomHeight: Int get() = if (bottomHeight > 0) bottomHeight + bottomInsetPadding.bottom else 0
-    val hasVisibleTopToolbar: Boolean get() = topHeight > 0 && settledToolbarsShown
-    val hasVisibleBottomToolbar: Boolean get() = bottomHeight > 0 && settledToolbarsShown && !keyboardVisible
+    val visibleTopHeight: Int get() = if (topHeight > 0) (effectiveTopHeight * toolbarProgress).roundToInt() else 0
+    val visibleBottomHeight: Int get() = if (bottomHeight > 0 && !keyboardVisible) (effectiveBottomHeight * toolbarProgress).roundToInt() else 0
+    val hasVisibleTopToolbar: Boolean get() = visibleTopHeight > 0
+    val hasVisibleBottomToolbar: Boolean get() = visibleBottomHeight > 0
     val tabBarEnabled: Boolean get() = geometry.tabBar
 
     init {
-        canvas.addView(content, bounded(-1))
-        canvas.addView(progress, RelativeLayout.LayoutParams(-1, progress.stripHeight).apply { addRule(RelativeLayout.BELOW, top.id); alignWithParent = true })
-        canvas.addView(chromeOverlay, bounded(-1))
+        canvas.addView(content, fullBounds())
+        canvas.addView(progress, RelativeLayout.LayoutParams(-1, progress.stripHeight).apply { addRule(RelativeLayout.ALIGN_PARENT_TOP) })
+        canvas.addView(chromeOverlay, fullBounds())
         canvas.addView(top, RelativeLayout.LayoutParams(-1, topHeight).apply { addRule(RelativeLayout.ALIGN_PARENT_TOP) })
         canvas.addView(bottom, RelativeLayout.LayoutParams(-1, bottomHeight).apply { addRule(RelativeLayout.ALIGN_PARENT_BOTTOM) })
         addView(canvas, LayoutParams(-1, -1))
@@ -86,7 +95,7 @@ class BrowserLayout(context: Context) : FrameLayout(context) {
         val changed = desired != geometry || !chromeConfigured
         geometry = desired
         if (changed) {
-            top.animate().cancel(); bottom.animate().cancel(); content.animate().cancel(); progress.animate().cancel()
+            cancelToolbarAnimation()
             embedAddress(null)
             listOfNotNull(addressBar, navigation, tabs, customBar).forEach(::detach)
             top.removeAllViews(); bottom.removeAllViews()
@@ -101,33 +110,17 @@ class BrowserLayout(context: Context) : FrameLayout(context) {
                 3 -> { place(bottom, addressBar, dp(48f)); place(bottom, navigation, dp(48f)) }
                 4 -> place(top, customBar, dp(48f))
             }
-            top.layoutParams = top.layoutParams.apply { height = effectiveTopHeight }
-            bottom.layoutParams = bottom.layoutParams.apply { height = effectiveBottomHeight }
             chromeConfigured = true
         }
         usesOverlayViewport = overlay
         if (!overlay) toolbarsShown = true
-        animatingToolbars = false
-        settledToolbarsShown = toolbarsShown
-        val topH = effectiveTopHeight
-        val bottomH = effectiveBottomHeight
-        top.layoutParams = top.layoutParams.apply { height = topH }
-        bottom.layoutParams = bottom.layoutParams.apply { height = bottomH }
-        // In steady state with toolbars visible, bound content between top and bottom so
-        // fixed-bottom web UI is never pushed offscreen or buried under the bottom toolbar.
-        content.layoutParams = if (overlay && !toolbarsShown) RelativeLayout.LayoutParams(-1, -1) else bounded(-1)
-        chromeOverlay.layoutParams = bounded(-1)
-        content.translationY = 0f
-        top.translationY = if (toolbarsShown) 0f else -topH.toFloat()
-        bottom.translationY = if (toolbarsShown) 0f else bottomH.toFloat()
-        top.visibility = if (topHeight > 0 && toolbarsShown) VISIBLE else GONE
-        bottom.visibility = if (bottomHeight > 0 && toolbarsShown && !keyboardVisible) VISIBLE else GONE
+        cancelToolbarAnimation()
+        toolbarProgress = if (toolbarsShown) 1f else 0f
         progress.translationY = 0f
         progress.layoutParams = RelativeLayout.LayoutParams(-1, progress.stripHeight).apply {
-            alignWithParent = true
-            if (topHeight > 0) addRule(RelativeLayout.BELOW, top.id) else addRule(RelativeLayout.ABOVE, bottom.id)
+            addRule(if (topHeight > 0) RelativeLayout.ALIGN_PARENT_TOP else RelativeLayout.ALIGN_PARENT_BOTTOM)
         }
-        applyContentAndStripPadding()
+        applyToolbarFrame(requestInsetsIfNeeded = false)
         requestApplyInsets()
         return desired
     }
@@ -137,23 +130,12 @@ class BrowserLayout(context: Context) : FrameLayout(context) {
         topInsetPadding = plan.topToolbarPadding
         bottomInsetPadding = plan.bottomToolbarPadding
         contentInsetPadding = plan.contentPadding
+        minContentTop = plan.minContentTop
+        minContentBottom = plan.minContentBottom
 
         top.setPadding(topInsetPadding.left, topInsetPadding.top, topInsetPadding.right, 0)
         bottom.setPadding(bottomInsetPadding.left, 0, bottomInsetPadding.right, bottomInsetPadding.bottom)
-
-        val topH = effectiveTopHeight
-        val bottomH = effectiveBottomHeight
-        if (top.layoutParams.height != topH) {
-            top.layoutParams = top.layoutParams.apply { height = topH }
-        }
-        if (bottom.layoutParams.height != bottomH) {
-            bottom.layoutParams = bottom.layoutParams.apply { height = bottomH }
-        }
-        if (!toolbarsShown && !animatingToolbars) {
-            top.translationY = -topH.toFloat()
-            bottom.translationY = bottomH.toFloat()
-        }
-        applyContentAndStripPadding()
+        applyToolbarFrame(requestInsetsIfNeeded = false)
     }
 
     private var onInsetsChanged: (BrowserInsetsPolicy.EdgeInsets) -> Unit = {}
@@ -165,39 +147,91 @@ class BrowserLayout(context: Context) : FrameLayout(context) {
 
     fun safeAreaInsets() = BrowserInsetsPolicy.EdgeInsets(
         left = topInsetPadding.left,
-        top = if (hasVisibleTopToolbar) 0 else topInsetPadding.top,
+        top = maxOf(0, topInsetPadding.top - visibleTopHeight),
         right = topInsetPadding.right,
-        bottom = if (hasVisibleBottomToolbar) 0 else bottomInsetPadding.bottom,
+        bottom = maxOf(0, bottomInsetPadding.bottom - visibleBottomHeight),
     )
 
-    private fun applyContentAndStripPadding() {
+    private fun applyToolbarFrame(requestInsetsIfNeeded: Boolean) {
+        val topH = effectiveTopHeight
+        val bottomH = effectiveBottomHeight
+        if (top.layoutParams.height != topH) {
+            top.layoutParams = top.layoutParams.apply { height = topH }
+        }
+        if (bottom.layoutParams.height != bottomH) {
+            bottom.layoutParams = bottom.layoutParams.apply { height = bottomH }
+        }
+
+        val visibleTop = visibleTopHeight
+        val visibleBottom = visibleBottomHeight
+
+        top.visibility = if (topHeight > 0 && visibleTop > 0) VISIBLE else GONE
+        bottom.visibility = if (bottomHeight > 0 && !keyboardVisible && visibleBottom > 0) VISIBLE else GONE
+        top.translationY = -(topH - visibleTop).toFloat()
+        bottom.translationY = (bottomH - visibleBottom).toFloat()
+
         val safe = safeAreaInsets()
         chromeOverlay.setPadding(safe.left, safe.top, safe.right, safe.bottom)
+        updateMargins(chromeOverlay, 0, visibleTop, 0, visibleBottom)
+        onInsetsChanged(safe)
+
+        val strip = searchStripView
+        val stripHeight = dp(40f)
+        val extraBottomForStrip: Int
+        if (strip != null) {
+            val stripBottomPad = maxOf(0, bottomInsetPadding.bottom - visibleBottom)
+            strip.setPadding(bottomInsetPadding.left, 0, bottomInsetPadding.right, stripBottomPad)
+            val desiredStripHeight = stripHeight + stripBottomPad
+            val lp = strip.layoutParams as RelativeLayout.LayoutParams
+            if (lp.height != desiredStripHeight || lp.bottomMargin != visibleBottom) {
+                lp.height = desiredStripHeight
+                lp.bottomMargin = visibleBottom
+                strip.layoutParams = lp
+            }
+            extraBottomForStrip = stripHeight + stripBottomPad
+        } else {
+            extraBottomForStrip = 0
+        }
+
+        val contentTop = maxOf(minContentTop, visibleTop)
+        val contentBottom = if (strip != null) {
+            visibleBottom + extraBottomForStrip
+        } else {
+            maxOf(minContentBottom, visibleBottom)
+        }
+        content.translationY = 0f
+        updateMargins(content, contentInsetPadding.left, contentTop, contentInsetPadding.right, contentBottom)
+        content.setPadding(0, 0, 0, 0)
+
         (progress.layoutParams as? RelativeLayout.LayoutParams)?.let { lp ->
-            val desiredTopMargin = if (topHeight > 0 && !hasVisibleTopToolbar) contentInsetPadding.top else 0
-            if (lp.topMargin != desiredTopMargin) {
-                lp.topMargin = desiredTopMargin
+            val targetTop = if (topHeight > 0) contentTop else 0
+            val targetBottom = if (topHeight > 0) 0 else contentBottom
+            if (lp.topMargin != targetTop || lp.bottomMargin != targetBottom) {
+                lp.topMargin = targetTop
+                lp.bottomMargin = targetBottom
                 progress.layoutParams = lp
             }
         }
-        onInsetsChanged(safe)
-        val strip = searchStripView
-        val stripHeight = dp(40f)
-        if (strip != null) {
-            val stripBottomPad = if (hasVisibleBottomToolbar) 0 else bottomInsetPadding.bottom
-            strip.setPadding(bottomInsetPadding.left, 0, bottomInsetPadding.right, stripBottomPad)
-            val desiredStripHeight = stripHeight + stripBottomPad
-            if (strip.layoutParams.height != desiredStripHeight) {
-                strip.layoutParams = strip.layoutParams.apply { height = desiredStripHeight }
+
+        if (requestInsetsIfNeeded) {
+            val topOverlap = maxOf(0, topInsetPadding.top - visibleTop)
+            val bottomOverlap = maxOf(0, bottomInsetPadding.bottom - visibleBottom)
+            if (topOverlap != lastDispatchedTopInsetOverlap || bottomOverlap != lastDispatchedBottomInsetOverlap) {
+                lastDispatchedTopInsetOverlap = topOverlap
+                lastDispatchedBottomInsetOverlap = bottomOverlap
+                requestApplyInsets()
             }
-            val contentBottom = if (hasVisibleBottomToolbar) {
-                contentInsetPadding.bottom + stripHeight
-            } else {
-                maxOf(contentInsetPadding.bottom, bottomInsetPadding.bottom) + stripHeight
-            }
-            content.setPadding(contentInsetPadding.left, contentInsetPadding.top, contentInsetPadding.right, contentBottom)
         } else {
-            content.setPadding(contentInsetPadding.left, contentInsetPadding.top, contentInsetPadding.right, contentInsetPadding.bottom)
+            lastDispatchedTopInsetOverlap = maxOf(0, topInsetPadding.top - visibleTop)
+            lastDispatchedBottomInsetOverlap = maxOf(0, bottomInsetPadding.bottom - visibleBottom)
+        }
+    }
+
+    private fun updateMargins(view: View, left: Int, top: Int, right: Int, bottom: Int) {
+        val lp = (view.layoutParams as? RelativeLayout.LayoutParams) ?: fullBounds()
+        if (lp.leftMargin != left || lp.topMargin != top || lp.rightMargin != right || lp.bottomMargin != bottom) {
+            lp.setMargins(left, top, right, bottom)
+            view.layoutParams = lp
         }
     }
 
@@ -209,22 +243,20 @@ class BrowserLayout(context: Context) : FrameLayout(context) {
 
     /**
      * c8.s6.b9/Cb: the engine quick-switch strip rides directly above the
-     * content in the canvas (inserted at content+1, above the bottom toolbar),
-     * and the content gains a matching bottom inset so the page is not
-     * overlaid. It slides with the toolbar as a bottom companion.
+     * bottom toolbar (or system bottom inset when hidden), and content tracks
+     * above it cleanly in lockstep during toolbar animations.
      */
     fun attachSearchStrip(strip: View): Boolean {
         if (strip.parent === canvas) return false
         detachSearchStrip()
         (strip.parent as? ViewGroup)?.removeView(strip)
         canvas.addView(strip, canvas.indexOfChild(content) + 1, RelativeLayout.LayoutParams(-1, dp(40f)).apply {
-            addRule(RelativeLayout.ABOVE, bottom.id)
-            alignWithParent = true
+            addRule(RelativeLayout.ALIGN_PARENT_BOTTOM)
         })
         searchStripView = strip
         strip.tag = SEARCH_STRIP_TAG
         addBottomCompanion(strip)
-        applyContentAndStripPadding()
+        applyToolbarFrame(requestInsetsIfNeeded = false)
         return true
     }
 
@@ -234,123 +266,78 @@ class BrowserLayout(context: Context) : FrameLayout(context) {
             canvas.removeView(strip)
         }
         searchStripView = null
-        applyContentAndStripPadding()
+        applyToolbarFrame(requestInsetsIfNeeded = false)
     }
     fun setToolbarVisibilityListener(listener: (Boolean) -> Unit) { onVisibilityChanged = listener }
     fun addBottomCompanion(view: View) { if (view !in bottomCompanions) bottomCompanions += view }
     fun removeBottomCompanion(view: View) { bottomCompanions -= view }
 
-    /** Expands content to full viewport cleanly during slide-out, then re-dispatches edge-to-edge insets. */
+    /** Slides toolbars out while resizing WebView margins in lockstep so content stays flush. */
     fun hideToolbars(animated: Boolean = true) {
         if (!toolbarsShown || !usesOverlayViewport || keyboardVisible) return
         toolbarsShown = false
-        top.animate().cancel(); bottom.animate().cancel(); content.animate().cancel(); progress.animate().cancel()
-        val topH = effectiveTopHeight
-        val bottomH = effectiveBottomHeight
-        if (!animated) {
-            content.layoutParams = RelativeLayout.LayoutParams(-1, -1)
-            content.translationY = 0f
-            finishHideToolbars()
-        } else {
-            animatingToolbars = true
-            content.layoutParams = RelativeLayout.LayoutParams(-1, -1)
-            if (topH > 0) content.translationY = topH.toFloat()
-            move(content, 0f, true) {
-                if (topH == 0 && bottomH == 0) finishHideToolbars()
-            }
-            if (topH > 0) move(top, -topH.toFloat(), true) { finishHideToolbars() }
-            if (bottomH > 0) move(bottom, bottomH.toFloat(), true) { if (topH == 0) finishHideToolbars() }
-        }
-        val progressOffset = if (topHeight > 0) -topH.toFloat() else bottomH.toFloat()
-        move(progress, progressOffset, animated) { progress.translationY = 0f }
-        bottomCompanions.filter { it.isVisible }.forEach { companion -> move(companion, bottomH.toFloat(), animated) { companion.translationY = 0f } }
-        chromeOverlayOffset()?.let { offset ->
-            move(chromeOverlay, offset, animated) { chromeOverlay.translationY = 0f }
-        }
+        animateToolbars(target = 0f, animated = animated)
         onVisibilityChanged(false)
-    }
-
-    private fun finishHideToolbars() {
-        if (toolbarsShown) return
-        animatingToolbars = false
-        settledToolbarsShown = false
-        if (topHeight > 0) {
-            top.visibility = GONE
-            top.translationY = -effectiveTopHeight.toFloat()
-        }
-        if (bottomHeight > 0) {
-            bottom.visibility = GONE
-            bottom.translationY = effectiveBottomHeight.toFloat()
-        }
-        requestApplyInsets()
     }
 
     fun showToolbars(animated: Boolean = true) {
         if (toolbarsShown || !usesOverlayViewport || keyboardVisible) return
         toolbarsShown = true
-        top.animate().cancel(); bottom.animate().cancel(); content.animate().cancel(); progress.animate().cancel()
-        val topH = effectiveTopHeight
-        val bottomH = effectiveBottomHeight
-        if (!animated) {
-            if (topHeight > 0) { top.visibility = VISIBLE; top.translationY = 0f }
-            if (bottomHeight > 0 && !keyboardVisible) { bottom.visibility = VISIBLE; bottom.translationY = 0f }
-            finishShowToolbars()
-        } else {
-            animatingToolbars = true
-            if (topH > 0) {
-                top.visibility = VISIBLE
-                top.translationY = -topH.toFloat()
-                move(top, 0f, true)
-                move(content, topH.toFloat(), true) { finishShowToolbars() }
-            }
-            if (bottomH > 0 && !keyboardVisible) {
-                bottom.visibility = VISIBLE
-                bottom.translationY = bottomH.toFloat()
-                move(bottom, 0f, true) { if (topH == 0) finishShowToolbars() }
-            }
-            if (topH == 0 && bottomH == 0) finishShowToolbars()
-        }
-        progress.translationY = if (topHeight > 0) -topH.toFloat() else bottomH.toFloat()
-        move(progress, 0f, animated)
-        bottomCompanions.filter { it.isVisible }.forEach { companion -> companion.translationY = bottomH.toFloat(); move(companion, 0f, animated) }
-        chromeOverlayOffset()?.let { offset ->
-            chromeOverlay.translationY = offset
-            move(chromeOverlay, 0f, animated)
-        }
+        animateToolbars(target = 1f, animated = animated)
         onVisibilityChanged(true)
     }
 
-    private fun finishShowToolbars() {
-        if (!toolbarsShown) return
-        animatingToolbars = false
-        settledToolbarsShown = true
-        content.translationY = 0f
-        content.layoutParams = bounded(-1)
-        requestApplyInsets()
+    private fun animateToolbars(target: Float, animated: Boolean) {
+        cancelToolbarAnimation()
+        if (!animated || toolbarProgress == target) {
+            toolbarProgress = target
+            applyToolbarFrame(requestInsetsIfNeeded = false)
+            requestApplyInsets()
+            return
+        }
+        val start = toolbarProgress
+        val duration = (kotlin.math.abs(target - start) * 180f).toLong().coerceAtLeast(1L)
+        toolbarAnimator = ValueAnimator.ofFloat(start, target).apply {
+            this.duration = duration
+            interpolator = easing
+            addUpdateListener {
+                toolbarProgress = it.animatedValue as Float
+                applyToolbarFrame(requestInsetsIfNeeded = true)
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                private var cancelled = false
+                override fun onAnimationCancel(animation: Animator) { cancelled = true }
+                override fun onAnimationEnd(animation: Animator) {
+                    if (toolbarAnimator === animation) toolbarAnimator = null
+                    if (!cancelled) {
+                        toolbarProgress = target
+                        applyToolbarFrame(requestInsetsIfNeeded = false)
+                        requestApplyInsets()
+                    }
+                }
+            })
+            start()
+        }
     }
 
-    /** s6.ha reads the attached pane's LayoutParams, including after AdMarker moves it. */
-    private fun chromeOverlayOffset(): Float? {
-        if (chromeOverlay.childCount != 1) return null
-        val root = chromeOverlay.getChildAt(0) as? ViewGroup ?: return null
-        // BrowserOverlayFragment contains the stationary scrim followed by the pane.
-        val params = root.getChildAt(1)?.layoutParams as? LayoutParams ?: return null
-        return if (params.gravity and Gravity.BOTTOM == Gravity.BOTTOM) effectiveBottomHeight.toFloat() else -effectiveTopHeight.toFloat()
+    private fun cancelToolbarAnimation() {
+        toolbarAnimator?.cancel()
+        toolbarAnimator = null
+        top.animate().cancel()
+        bottom.animate().cancel()
+        content.animate().cancel()
+        progress.animate().cancel()
     }
 
     /** c8.s6.a: IME hides the bottom container and freezes toolbar reveal/hide decisions. */
     fun setKeyboardVisible(visible: Boolean, requestInsets: Boolean = true) {
         if (visible == keyboardVisible) return
         keyboardVisible = visible
-        bottom.visibility = if (bottomHeight > 0 && toolbarsShown && !keyboardVisible) VISIBLE else GONE
+        applyToolbarFrame(requestInsetsIfNeeded = false)
         if (requestInsets) requestApplyInsets()
     }
 
-    private fun move(view: View, target: Float, animated: Boolean, ended: (() -> Unit)? = null) {
-        if (!animated) { view.translationY = target; ended?.invoke(); return }
-        view.animate().translationY(target).setDuration(180).setInterpolator(easing).withEndAction { ended?.invoke() }.start()
-    }
-    private fun bounded(height: Int) = RelativeLayout.LayoutParams(-1, height).apply { addRule(RelativeLayout.BELOW, top.id); addRule(RelativeLayout.ABOVE, bottom.id); alignWithParent = true }
+    private fun fullBounds() = RelativeLayout.LayoutParams(-1, -1)
     private fun detach(view: View) { (view.parent as? ViewGroup)?.removeView(view) }
     private fun dp(value: Float) = (value * resources.displayMetrics.density + .5f).toInt()
 

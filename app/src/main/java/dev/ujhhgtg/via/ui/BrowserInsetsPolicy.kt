@@ -61,12 +61,19 @@ object BrowserInsetsPolicy {
         val fullscreen: Boolean,
         val edgeToEdgeStatusBar: Boolean,
         val engine: EngineInsets,
+        /** Current visible height of the top chrome in px; null means full occlusion when [hasTopToolbar] else 0. */
+        val topOcclusion: Int? = null,
+        /** Current visible height of the bottom chrome in px; null means full occlusion when [hasBottomToolbar] else 0. */
+        val bottomOcclusion: Int? = null,
     )
 
     data class Plan(
         val topToolbarPadding: EdgeInsets,
         val bottomToolbarPadding: EdgeInsets,
         val contentPadding: EdgeInsets,
+        /** Minimum content top/bottom bounds even when toolbars fully hide (prevents 1-frame jitter mid-animation). */
+        val minContentTop: Int,
+        val minContentBottom: Int,
         val webViewStatusBar: EdgeInsets,
         val webViewNavBar: EdgeInsets,
         val webViewCutout: EdgeInsets,
@@ -91,33 +98,39 @@ object BrowserInsetsPolicy {
         )
 
         // --- TOP EDGE ---
+        val topOcclusion = input.topOcclusion ?: if (input.hasTopToolbar) Int.MAX_VALUE else 0
+        val remainingStatusTop = maxOf(0, input.statusBar.top - topOcclusion)
+        val remainingCutoutTop = maxOf(0, input.cutout.top - topOcclusion)
         val contentTop: Int
         val webStatusTop: Int
         val webCutoutTop: Int
         when {
-            input.hasTopToolbar -> {
+            remainingStatusTop == 0 && remainingCutoutTop == 0 -> {
                 contentTop = 0
                 webStatusTop = 0
                 webCutoutTop = 0
             }
             input.fullscreen -> {
                 contentTop = 0
-                webStatusTop = if (input.engine.systemBarsInFullscreen) input.statusBar.top else 0
-                webCutoutTop = input.cutout.top
+                webStatusTop = if (input.engine.systemBarsInFullscreen) remainingStatusTop else 0
+                webCutoutTop = remainingCutoutTop
             }
             input.edgeToEdgeStatusBar && input.engine.systemBarsInNonFullscreen -> {
                 contentTop = 0
-                webStatusTop = input.statusBar.top
-                webCutoutTop = input.cutout.top
+                webStatusTop = remainingStatusTop
+                webCutoutTop = remainingCutoutTop
             }
             else -> {
-                contentTop = maxOf(input.statusBar.top, input.cutout.top)
+                contentTop = maxOf(remainingStatusTop, remainingCutoutTop)
                 webStatusTop = 0
                 webCutoutTop = 0
             }
         }
 
         // --- BOTTOM EDGE ---
+        val bottomOcclusion = input.bottomOcclusion ?: if (input.hasBottomToolbar) Int.MAX_VALUE else 0
+        val remainingNavBottom = maxOf(0, input.navBar.bottom - bottomOcclusion)
+        val remainingCutoutBottom = maxOf(0, input.cutout.bottom - bottomOcclusion)
         val contentBottom: Int
         val webNavBottom: Int
         val webCutoutBottom: Int
@@ -125,17 +138,11 @@ object BrowserInsetsPolicy {
         when {
             input.imeVisible -> {
                 contentBottom = 0
-                if (input.engine.nativeIme) {
-                    webImeBottom = input.ime.bottom
-                    webNavBottom = 0
-                    webCutoutBottom = 0
-                } else {
-                    webImeBottom = 0
-                    webNavBottom = 0
-                    webCutoutBottom = 0
-                }
+                webImeBottom = if (input.engine.nativeIme) input.ime.bottom else 0
+                webNavBottom = 0
+                webCutoutBottom = 0
             }
-            input.hasBottomToolbar -> {
+            remainingNavBottom == 0 && remainingCutoutBottom == 0 -> {
                 contentBottom = 0
                 webNavBottom = 0
                 webCutoutBottom = 0
@@ -143,22 +150,22 @@ object BrowserInsetsPolicy {
             }
             input.fullscreen -> {
                 contentBottom = 0
-                webNavBottom = if (input.engine.systemBarsInFullscreen) input.navBar.bottom else 0
-                webCutoutBottom = input.cutout.bottom
+                webNavBottom = if (input.engine.systemBarsInFullscreen) remainingNavBottom else 0
+                webCutoutBottom = remainingCutoutBottom
                 webImeBottom = 0
             }
             input.tappable.bottom == 0 && input.engine.systemBarsInNonFullscreen -> {
                 // Gesture navigation (or no bottom nav bar) on WebView 144+:
                 // extend content behind the translucent gesture bar and forward insets to CSS.
                 contentBottom = 0
-                webNavBottom = input.navBar.bottom
-                webCutoutBottom = input.cutout.bottom
+                webNavBottom = remainingNavBottom
+                webCutoutBottom = remainingCutoutBottom
                 webImeBottom = 0
             }
             else -> {
                 // 3-button nav bar or WebView < 144 non-fullscreen: keep native padding so
                 // content is never covered when CSS env(safe-area-inset-bottom) would be 0px.
-                contentBottom = maxOf(input.navBar.bottom, input.cutout.bottom)
+                contentBottom = maxOf(remainingNavBottom, remainingCutoutBottom)
                 webNavBottom = 0
                 webCutoutBottom = 0
                 webImeBottom = 0
@@ -199,10 +206,23 @@ object BrowserInsetsPolicy {
             webCutoutRight = input.cutout.right
         }
 
+        val minContentTop = when {
+            input.fullscreen -> 0
+            input.edgeToEdgeStatusBar && input.engine.systemBarsInNonFullscreen -> 0
+            else -> maxOf(input.statusBar.top, input.cutout.top)
+        }
+        val minContentBottom = when {
+            input.imeVisible || input.fullscreen -> 0
+            input.tappable.bottom == 0 && input.engine.systemBarsInNonFullscreen -> 0
+            else -> maxOf(input.navBar.bottom, input.cutout.bottom)
+        }
+
         return Plan(
             topToolbarPadding = topToolbarPadding,
             bottomToolbarPadding = bottomToolbarPadding,
             contentPadding = EdgeInsets(contentLeft, contentTop, contentRight, contentBottom),
+            minContentTop = minContentTop,
+            minContentBottom = minContentBottom,
             webViewStatusBar = EdgeInsets(webStatusLeft, webStatusTop, webStatusRight, 0),
             webViewNavBar = EdgeInsets(webNavLeft, 0, webNavRight, webNavBottom),
             webViewCutout = EdgeInsets(webCutoutLeft, webCutoutTop, webCutoutRight, webCutoutBottom),
