@@ -19,6 +19,7 @@ on:
 
 permissions:
   contents: read
+  packages: read
 
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}
@@ -27,6 +28,8 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -38,7 +41,7 @@ jobs:
           java-version: "21"
 
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: "current"
 
@@ -47,7 +50,7 @@ jobs:
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
 
       - name: Run unit tests (both engines)
-        run: gradle :app:testDebugUnitTest
+        run: gradle :app:testWebviewDebugUnitTest :app:testGeckoDebugUnitTest
 
       - name: Decode release keystore
         if: github.event_name != 'pull_request' && github.repository == 'Ujhhgtg/Via'
@@ -73,7 +76,7 @@ jobs:
 
       - name: Upload release APKs
         if: github.event_name != 'pull_request' && github.repository == 'Ujhhgtg/Via'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: apk-release
           path: app/build/outputs/apk/*/release/*.apk
@@ -81,7 +84,7 @@ jobs:
 
       - name: Upload debug APKs
         if: github.event_name == 'pull_request' || github.repository != 'Ujhhgtg/Via'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: apk-debug
           path: app/build/outputs/apk/*/debug/*.apk

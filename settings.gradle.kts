@@ -30,13 +30,16 @@ dependencyResolutionManagement {
             .orElse(providers.environmentVariable("GITHUB_ACTOR"))
         val gprKey = providers.gradleProperty("gpr.key")
             .orElse(providers.environmentVariable("GITHUB_TOKEN"))
-        maven {
-            name = "GitHubPackagesMiuix"
-            url = uri("https://maven.pkg.github.com/compose-miuix-ui/miuix")
-            if (gprUser.isPresent && gprKey.isPresent) {
+        if (gprUser.isPresent && gprKey.isPresent) {
+            maven {
+                name = "GitHubPackagesMiuix"
+                url = uri("https://maven.pkg.github.com/compose-miuix-ui/miuix")
                 credentials {
                     username = gprUser.get()
                     password = gprKey.get()
+                }
+                content {
+                    includeGroup("top.yukonga.miuix.kmp")
                 }
             }
         }

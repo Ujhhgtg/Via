@@ -13,6 +13,7 @@ on:
 
 permissions:
   contents: write
+  packages: read
 
 concurrency:
   group: release-${{ inputs.tag || github.ref_name }}
@@ -23,6 +24,8 @@ jobs:
     name: Build & Publish Release
     runs-on: ubuntu-latest
     if: github.repository == 'Ujhhgtg/Via'
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -62,7 +65,7 @@ jobs:
           java-version: "21"
 
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: "current"
 
@@ -71,7 +74,7 @@ jobs:
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
 
       - name: Run unit tests (both engines)
-        run: gradle :app:testDebugUnitTest
+        run: gradle :app:testWebviewDebugUnitTest :app:testGeckoDebugUnitTest
 
       - name: Decode release keystore
         run: |
