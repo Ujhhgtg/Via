@@ -2,6 +2,7 @@ package dev.ujhhgtg.via.browser
 
 import android.content.Context
 import dev.ujhhgtg.via.R
+import dev.ujhhgtg.via.data.settings.SitePermissionMode
 import org.json.JSONObject
 
 /** Literal JavaScript bodies from i6.r and c8.rc/ya/za/a/ab/mb, kept as app assets. */
@@ -13,9 +14,9 @@ internal class DocumentScripts(private val context: Context) {
     fun bootstrap(secret: String, viewId: Int) = source("bootstrap")
         .replace("__SECRET__", JSONObject.quote(secret)).replace("__VIEW__", viewId.toString())
     fun desktopViewport() = source("viewport-desktop").replace("__WIDTH__", "1280")
-    fun clipboard(mode: Int) = when (mode) {
-        2 -> source("clipboard-block")
-        3 -> source("clipboard-ask").replace("%CONFIRM_MESSAGE%", context.getString(R.string.ask_to_allow_webpage_to_copy_text))
+    fun clipboard(mode: SitePermissionMode) = when (mode) {
+        SitePermissionMode.BLOCK -> source("clipboard-block")
+        SitePermissionMode.ASK -> source("clipboard-ask").replace("%CONFIRM_MESSAGE%", context.getString(R.string.ask_to_allow_webpage_to_copy_text))
         else -> source("clipboard-patch")
     }
     fun downloadLinks(secret: String) = source("download-links").replace("\"__SECRET__\"", JSONObject.quote(secret))

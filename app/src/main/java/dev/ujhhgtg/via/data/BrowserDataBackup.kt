@@ -1,6 +1,7 @@
 package dev.ujhhgtg.via.data
 
 import dev.ujhhgtg.via.common.GeneratedDocumentState
+import dev.ujhhgtg.via.data.settings.BackupSections
 
 import org.json.JSONException
 import org.json.JSONObject
@@ -27,24 +28,24 @@ class BrowserDataBackup(database: BrowserDatabase) {
     private val favorites = FavoritesRepository(database)
     private val sessions = SessionRepository(database)
 
-    fun exportZip(output: OutputStream, extraEntries: Map<String, ByteArray> = emptyMap(), sections: Int = 31): BackupResult {
+    fun exportZip(output: OutputStream, extraEntries: Map<String, ByteArray> = emptyMap(), sections: Int = BackupSections.ALL): BackupResult {
         val entries = linkedMapOf<String, ByteArray>()
-        val bookmarkItems = if (sections and 2 != 0) bookmarks.listItems() else emptyList()
-        val bookmarkFolders = if (sections and 2 != 0) bookmarks.listFolders() else emptyList()
+        val bookmarkItems = if (sections and BackupSections.BOOKMARKS != 0) bookmarks.listItems() else emptyList()
+        val bookmarkFolders = if (sections and BackupSections.BOOKMARKS != 0) bookmarks.listFolders() else emptyList()
         if (bookmarkItems.isNotEmpty() || bookmarkFolders.isNotEmpty()) {
             val html = ByteArrayOutputStream()
             BookmarkHtml.write(html, BookmarkCollection(bookmarkFolders, bookmarkItems))
             entries["bookmarks.html"] = html.toByteArray()
         }
-        val historyItems = if (sections and 8 != 0) history.list() else emptyList()
+        val historyItems = if (sections and BackupSections.HISTORY != 0) history.list() else emptyList()
         if (historyItems.isNotEmpty()) entries["history.txt"] = jsonLines(historyItems.map {
             JSONObject().put("title", it.title).put("url", it.url).put("updated_at", it.updatedAt)
         })
-        val favoriteItems = if (sections and 4 != 0) favorites.list() else emptyList()
+        val favoriteItems = if (sections and BackupSections.FAVORITES != 0) favorites.list() else emptyList()
         if (favoriteItems.isNotEmpty()) entries["favorites.txt"] = jsonLines(favoriteItems.map {
             JSONObject().put("title", it.title).put("url", it.url).put("order", it.order)
         })
-        val closedTabs = if (sections and 16 != 0) sessions.listClosed() else emptyList()
+        val closedTabs = if (sections and BackupSections.CLOSED_TABS != 0) sessions.listClosed() else emptyList()
         if (closedTabs.isNotEmpty()) entries["tabs.txt"] = jsonLines(closedTabs.map {
             JSONObject().put("title", it.title).put("url", it.url).put("updated_at", it.lastVisitedAt)
         })

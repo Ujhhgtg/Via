@@ -7,6 +7,7 @@ import dev.ujhhgtg.via.browser.filter.FilterRequest
 import dev.ujhhgtg.via.browser.filter.description
 import dev.ujhhgtg.via.data.BrowserPreferences
 import dev.ujhhgtg.via.data.SiteConfiguration
+import dev.ujhhgtg.via.data.settings.WebFlags
 import dev.ujhhgtg.via.engine.InterceptDecision
 import java.io.ByteArrayInputStream
 import java.io.File
@@ -79,7 +80,7 @@ internal class RequestInterceptor(
     private fun filteringEnabled(url: String?): Boolean {
         val file = url?.startsWith("file://", true) == true
         val site = if (file) null else url?.let(DocumentPolicy::authority)?.let(siteConfiguration)?.takeIf { it.isEnabled }
-        return !file && (site?.adBlocking(preferences.webFlags) ?: (preferences.webFlags and 1 != 0))
+        return !file && (site?.adBlocking(preferences.webFlags) ?: (preferences.webFlags and WebFlags.AD_BLOCKING != 0L))
     }
 
     /** e8.e0 permits page assets, but refuses other app-private file types. */

@@ -87,7 +87,7 @@ class DownloadService : Service() {
         if (!record.isComplete && !record.isFailed) {
             val detail = DownloadPresentation.detail(this, record, coordinator.speed(record.id).takeIf { it > 0 } ?: -1)
             notification.setContentText(detail).setStyle(Notification.BigTextStyle().bigText(detail))
-                .setSmallIcon(if (running) android.R.drawable.stat_sys_download else R.drawable.download_notification_pause)
+                .setSmallIcon(if (running) android.R.drawable.stat_sys_download else R.drawable.notification_pause)
                 .setCategory(if (running) Notification.CATEGORY_PROGRESS else Notification.CATEGORY_STATUS)
                 // download.d.h: long-to-float, div-float, mul-float, float-to-int.
                 .setProgress(100, if (record.totalSize > 0) (record.downloadedSize.toFloat() / record.totalSize.toFloat() * 100f).toInt() else 50, record.totalSize <= 0)
@@ -96,7 +96,7 @@ class DownloadService : Service() {
             val pending = PendingIntent.getBroadcast(this, 0, Intent(this, DownloadReceiver::class.java)
                 .setAction(action).putExtra(EXTRA_ID, record.id), pendingFlags())
             @Suppress("DEPRECATION")
-            notification.addAction(if (record.isActive) R.drawable.download_notification_pause else R.drawable.download_notification_resume,
+            notification.addAction(if (record.isActive) R.drawable.notification_pause else R.drawable.notification_play,
                 getString(if (record.isActive) R.string.download_action_pause else R.string.download_action_resume), pending)
         } else {
             notification.setContentText(if (record.isComplete) getString(R.string.download_completed) else DownloadPresentation.detail(this, record))

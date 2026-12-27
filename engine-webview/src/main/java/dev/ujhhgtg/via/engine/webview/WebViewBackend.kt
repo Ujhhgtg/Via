@@ -6,11 +6,12 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.view.View
 import android.webkit.CookieManager
-import android.webkit.CookieSyncManager
 import android.webkit.GeolocationPermissions
+import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebStorage
 import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.webkit.WebViewDatabase
 import androidx.webkit.CookieManagerCompat
 import androidx.webkit.WebViewFeature
@@ -18,8 +19,10 @@ import dev.ujhhgtg.via.engine.BrowserBackend
 import dev.ujhhgtg.via.engine.CookieAccess
 import dev.ujhhgtg.via.engine.EnginePage
 import dev.ujhhgtg.via.engine.PageEvents
+import dev.ujhhgtg.via.engine.PagePreview
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.io.File
+import java.util.concurrent.Executors
 
 /** System WebView: the default backend. Owns every process-global android.webkit call. */
 object WebViewBackend : BrowserBackend {
@@ -91,11 +94,45 @@ object WebViewBackend : BrowserBackend {
         return WebViewPage.of(webView)
     }
 
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun createPreview(context: Context): PagePreview = object : PagePreview {
+        override val view = WebView(context).apply {
+            setBackgroundColor(0)
+            settings.javaScriptEnabled = true
+            settings.allowFileAccess = true
+            settings.cacheMode = WebSettings.LOAD_NO_CACHE
+            webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = request.isForMainFrame
+            }
+        }
+
+        override fun load(url: String) = view.loadUrl(url)
+
+        override fun setActive(active: Boolean) {
+            if (active) view.onResume() else view.onPause()
+        }
+
+        override fun destroy() {
+            view.stopLoading()
+            view.removeAllViews()
+            view.destroy()
+        }
+    }
+
+    private val cleanupExecutor = Executors.newSingleThreadExecutor { Thread(it, "ViaWebViewCleanup") }
+
     override fun clearCache(context: Context) {
+        val appContext = context.applicationContext
         WebView(context).apply { clearCache(true); clearSslPreferences(); destroy() }
-        arrayOf("app_webview/Default/Service Worker/CacheStorage", "app_webview/Default/Service Worker/ScriptCache",
-            "app_webview/Default/GPUCache", "app_webview/BrowserMetrics").forEach { relative ->
-            File(context.dataDir, relative).deleteRecursively()
+        cleanupExecutor.execute {
+            arrayOf(
+                "app_webview/Default/Service Worker/CacheStorage",
+                "app_webview/Default/Service Worker/ScriptCache",
+                "app_webview/Default/GPUCache",
+                "app_webview/BrowserMetrics",
+            ).forEach { relative ->
+                runCatching { File(appContext.dataDir, relative).deleteRecursively() }
+            }
         }
     }
 
@@ -104,11 +141,12 @@ object WebViewBackend : BrowserBackend {
 
     override fun clearStorage(context: Context) = WebStorage.getInstance().deleteAllData()
 
-    @Suppress("DEPRECATION")
     override fun clearCookies(context: Context) {
-        WebViewDatabase.getInstance(context).apply { clearFormData(); clearHttpAuthUsernamePassword() }
-        CookieSyncManager.createInstance(context)
-        CookieManager.getInstance().apply { removeAllCookies(null); flush() }
+        WebViewDatabase.getInstance(context).clearHttpAuthUsernamePassword()
+        CookieManager.getInstance().apply {
+            removeAllCookies { flush() }
+            flush()
+        }
     }
 
     override fun clearLocationPermissions() = GeolocationPermissions.getInstance().clearAll()

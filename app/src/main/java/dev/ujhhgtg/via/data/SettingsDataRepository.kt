@@ -1,7 +1,8 @@
 package dev.ujhhgtg.via.data
 
-import android.content.ContentValues
-import android.database.Cursor
+import dev.ujhhgtg.via.data.db.CustomSettingEntity
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import org.json.JSONObject
 
 /** Custom user agents (type 1) and search providers (type 2); timestamps are milliseconds. */
@@ -30,52 +31,65 @@ data class SettingsData(
     }
 }
 
-/** ja/a.java; import deduplication is confirmed by decoded/smali/ja/a.smali method g. */
+private fun CustomSettingEntity.toModel() = SettingsData(id, title, content, note, flag, type, updatedAt, createdAt)
+
 class SettingsDataRepository(private val database: BrowserDatabase) {
-    private val columns = arrayOf("id", "title", "content", "note", "flag", "type", "updated_at", "created_at")
-    private fun Cursor.item() = SettingsData(getInt(0), getString(1), getString(2), getString(3), getInt(4), getInt(5), getLong(6), getLong(7))
+    private val dao get() = database.room.customSettingDao()
 
-    fun list(type: Int? = null): List<SettingsData> = database.readableDatabase.query(
-        "settings", columns, type?.let { "type = ?" }, type?.let { arrayOf(it.toString()) }, null, null, null,
-    ).use { c -> buildList { while (c.moveToNext()) add(c.item()) } }
+    fun list(type: Int? = null): List<SettingsData> =
+        (if (type == null) dao.listAll() else dao.listByType(type)).map(CustomSettingEntity::toModel)
 
-    fun find(id: Int): SettingsData? = database.readableDatabase.query(
-        "settings", columns, "id = ?", arrayOf(id.toString()), null, null, null, "1",
-    ).use { if (it.moveToFirst()) it.item() else null }
+    fun observe(type: Int): Flow<List<SettingsData>> =
+        dao.observeByType(type).map { it.map(CustomSettingEntity::toModel) }
 
-    fun findByContent(content: String?, type: Int): SettingsData? {
-        if (content.isNullOrEmpty()) return null
-        return database.readableDatabase.query(
-            "settings", columns, "type = ? AND content = ?", arrayOf(type.toString(), content), null, null, null, "1",
-        ).use { if (it.moveToFirst()) it.item() else null }
-    }
+    fun find(id: Int): SettingsData? = dao.find(id)?.toModel()
+
+    fun findByContent(content: String?, type: Int): SettingsData? =
+        if (content.isNullOrEmpty()) null else dao.findByContent(content, type)?.toModel()
 
     fun save(item: SettingsData): Int {
         val now = System.currentTimeMillis()
-        val values = values(item.copy(
-            lastUpdatedAt = item.lastUpdatedAt.takeIf { it != 0L } ?: now,
-            createdAt = item.createdAt.takeIf { it != 0L } ?: now,
-        ))
-        if (item.id > 0) return if (database.writableDatabase.update("settings", values, "id = ?", arrayOf(item.id.toString())) > 0) item.id else 0
-        return database.writableDatabase.insert("settings", null, values).toInt()
+        val updatedAt = item.lastUpdatedAt.takeIf { it != 0L } ?: now
+        val createdAt = item.createdAt.takeIf { it != 0L } ?: now
+        if (item.id > 0) {
+            return if (dao.update(item.id, item.title, item.content, item.note, item.flag, item.type, updatedAt) > 0) item.id else 0
+        }
+        return dao.insert(
+            CustomSettingEntity(
+                title = item.title,
+                content = item.content,
+                note = item.note,
+                flag = item.flag,
+                type = item.type,
+                updatedAt = updatedAt,
+                createdAt = createdAt,
+            ),
+        ).toInt()
     }
 
-    fun delete(id: Int): Boolean = database.writableDatabase.delete("settings", "id = ?", arrayOf(id.toString())) > 0
+    fun delete(id: Int): Boolean = dao.delete(id) > 0
 
-    fun importEntries(items: List<SettingsData>): Int = database.writableDatabase.transaction {
+    fun restore(item: SettingsData): Boolean {
+        val now = System.currentTimeMillis()
+        return dao.insert(
+            CustomSettingEntity(
+                id = item.id.coerceAtLeast(0),
+                title = item.title,
+                content = item.content,
+                note = item.note,
+                flag = item.flag,
+                type = item.type,
+                updatedAt = item.lastUpdatedAt.takeIf { it != 0L } ?: now,
+                createdAt = item.createdAt.takeIf { it != 0L } ?: now,
+            ),
+        ) > 0
+    }
+
+    fun importEntries(entries: List<SettingsData>): Int = database.room.runInTransaction<Int> {
         var count = 0
-        for (item in items) {
-            if (item.type == SettingsData.USER_AGENT || item.type == SettingsData.SEARCH_ENGINE) {
-                if (findByContent(item.content, item.type) != null) continue
-                database.writableDatabase.delete("settings", "content = ?", arrayOf(item.content.orEmpty()))
-            }
-            if (database.writableDatabase.insert("settings", null, values(item.copy(id = 0))) > 0) count++
+        entries.forEach { entry ->
+            if (!entry.content.isNullOrEmpty() && findByContent(entry.content, entry.type) == null && save(entry.copy(id = 0)) > 0) count++
         }
         count
-    }
-
-    private fun values(item: SettingsData) = ContentValues().apply {
-        put("title", item.title); put("content", item.content); put("note", item.note)
-        put("flag", item.flag); put("type", item.type); put("updated_at", item.lastUpdatedAt); put("created_at", item.createdAt)
     }
 }

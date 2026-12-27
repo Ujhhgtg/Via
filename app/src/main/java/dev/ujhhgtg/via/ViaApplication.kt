@@ -11,10 +11,13 @@ class ViaApplication : Application() {
         val main = process.isNullOrEmpty() || process == packageName
         dev.ujhhgtg.via.engine.Engines.backend.onProcessStart(this, process, main)
         if (main) {
-            dev.ujhhgtg.via.data.RemovedFeatureMigration.cleanProfile(this)
+            dev.ujhhgtg.via.common.OplusFontCompat.installAsync()
+            dev.ujhhgtg.via.data.migration.LegacyStorageImporter.runIfNeeded(this)
             // pa.c.a -> z8.j0.c: installed expansion replacement follows the saved app flag.
-            dev.ujhhgtg.via.browser.script.BuiltinExpandScript.setEnabled(this,
-                dev.ujhhgtg.via.data.BrowserPreferences(this).appFlags and 1024 != 0)
+            dev.ujhhgtg.via.browser.script.BuiltinExpandScript.setEnabled(
+                this,
+                dev.ujhhgtg.via.data.BrowserPreferences(this).appFlags and dev.ujhhgtg.via.data.settings.AppFlags.BUILTIN_EXPAND_SCRIPT != 0,
+            )
         }
     }
 }

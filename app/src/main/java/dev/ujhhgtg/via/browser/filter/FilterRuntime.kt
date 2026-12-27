@@ -3,6 +3,7 @@ package dev.ujhhgtg.via.browser.filter
 import android.content.Context
 import android.util.Log
 import dev.ujhhgtg.via.data.BrowserPreferences
+import dev.ujhhgtg.via.data.settings.AppFlags
 import java.util.concurrent.Executors
 
 /** pa.c.c/pa.r.c: one process filter repository, initially loaded by z8.h.b(m9.k). */
@@ -47,7 +48,7 @@ internal object FilterRuntime {
     private fun reload(context: Context) {
         val app = context.applicationContext
         loader.execute {
-            val enabled = BrowserPreferences(app).appFlags and 64 != 0
+            val enabled = BrowserPreferences(app).appFlags and AppFlags.BUILTIN_FILTERS != 0
             try {
                 val store = FilterStore(app)
                 val lists = store.readLists(enabled)

@@ -4,37 +4,44 @@ import androidx.core.net.toUri
 import dev.ujhhgtg.via.data.BrowserPreferences
 import dev.ujhhgtg.via.data.SiteConfiguration
 import dev.ujhhgtg.via.data.SiteConfigurationRepository
+import dev.ujhhgtg.via.data.settings.SiteFlags
+import dev.ujhhgtg.via.data.settings.SitePermissionMode
+import dev.ujhhgtg.via.data.settings.WebFlags
 import dev.ujhhgtg.via.browser.DocumentPolicy
 import java.util.Locale
 
 /** Permission modes and packed SiteConf bits from e8.y0 and ba.b. */
 class WebsitePermissions(private val preferences: BrowserPreferences, private val sites: SiteConfigurationRepository) {
-    enum class Kind(val globalBit: Int, val decisionBit: Int, val askBit: Int) {
-        LOCATION(2, 65536, 32768), CAMERA(8388608, 8192, 16384), MICROPHONE(16777216, 2048, 4096)
+    enum class Kind(val globalBit: Long, val decisionBit: Int, val askBit: Int) {
+        LOCATION(WebFlags.LOCATION_ASK, SiteFlags.LOCATION_DECISION, SiteFlags.LOCATION_ASK),
+        CAMERA(WebFlags.CAMERA_ASK, SiteFlags.CAMERA_DECISION, SiteFlags.CAMERA_ASK),
+        MICROPHONE(WebFlags.MICROPHONE_ASK, SiteFlags.MICROPHONE_DECISION, SiteFlags.MICROPHONE_ASK),
     }
     fun domain(origin: String): String = origin.toUri().let { (it.host ?: "") + if (it.port < 0) "" else ":${it.port}" }
-    fun mode(origin: String, kind: Kind): Int {
+    fun mode(origin: String, kind: Kind): SitePermissionMode {
         val site = sites.get(domain(origin))?.takeIf { it.isEnabled }
         if (site != null) {
-            if (site.enabledFlags and kind.askBit != 0 && site.flags and kind.askBit != 0) return 3
-            if (site.enabledFlags and kind.decisionBit != 0) return if (site.flags and kind.decisionBit != 0) 2 else 1
+            if (site.enabledFlags and kind.askBit != 0 && site.flags and kind.askBit != 0) return SitePermissionMode.ASK
+            if (site.enabledFlags and kind.decisionBit != 0) {
+                return if (site.flags and kind.decisionBit != 0) SitePermissionMode.BLOCK else SitePermissionMode.ALLOW
+            }
         }
-        return if (preferences.webFlags and kind.globalBit != 0) 3 else 2
+        return if (preferences.webFlags and kind.globalBit != 0L) SitePermissionMode.ASK else SitePermissionMode.BLOCK
     }
     /** c8.ua.P0 / w9.p.f: web-opened external apps use the source page's policy. */
-    fun openAppMode(url: String): Int {
+    fun openAppMode(url: String): SitePermissionMode {
         val site = sites.get(DocumentPolicy.authority(url))?.takeIf { it.isEnabled }
-        return site?.openAppMode?.takeIf { it != 0 } ?: when {
-            preferences.webFlags and 67108864 != 0 -> 3
-            preferences.webFlags and 33554432 != 0 -> 2
-            else -> 1
+        return site?.openAppMode?.takeIf { it != SitePermissionMode.DEFAULT } ?: when {
+            preferences.webFlags and WebFlags.OPEN_APP_ASK != 0L -> SitePermissionMode.ASK
+            preferences.webFlags and WebFlags.OPEN_APP_BLOCK != 0L -> SitePermissionMode.BLOCK
+            else -> SitePermissionMode.ALLOW
         }
     }
 
     /** c8.ua.c1: popups and normal page navigation share this effective source-page value. */
     fun redirectionAllowed(url: String): Boolean {
         val site = sites.get(DocumentPolicy.authority(url))?.takeIf { it.isEnabled }
-        return site?.allowRedirection(preferences.webFlags) ?: (preferences.webFlags and 134217728 == 0)
+        return site?.allowRedirection(preferences.webFlags) ?: (preferences.webFlags and WebFlags.ASK_PAGE_REDIRECTION == 0L)
     }
 
     fun remember(origin: String, kind: Kind, allow: Boolean) {
@@ -44,6 +51,6 @@ class WebsitePermissions(private val preferences: BrowserPreferences, private va
         val site = sites.get(domain) ?: SiteConfiguration(domain, null)
         // e8.y0.L/S clones ba.a, preserving decoded legacy UA/text-size fields,
         // then enables the site and writes the two-bit permission decision.
-        sites.put(site.withEnabled(true).withPermission(kind.decisionBit, kind.askBit, if (allow) 1 else 2))
+        sites.put(site.withEnabled(true).withPermission(kind.decisionBit, kind.askBit, if (allow) SitePermissionMode.ALLOW else SitePermissionMode.BLOCK))
     }
 }

@@ -1,0 +1,1748 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta id="meta-viewport" name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-visual">
+<meta name="color-scheme" content="light dark">
+<meta id="meta-theme-color" name="theme-color" content="#f5f7fb">
+<title>CSS Insets &amp; Edge-to-Edge Test</title>
+<style>
+  :root {
+    --bg: #f5f7fb;
+    --bg-grid: rgba(15, 23, 42, 0.055);
+    --surface: rgba(255, 255, 255, 0.9);
+    --surface-solid: #ffffff;
+    --surface-alt: #eef2f8;
+    --border: rgba(15, 23, 42, 0.12);
+    --text: #0f172a;
+    --text-muted: #475569;
+    --accent: #2563eb;
+    --accent-soft: rgba(37, 99, 235, 0.12);
+    --c-top: #06b6d4;
+    --c-right: #10b981;
+    --c-bottom: #ec4899;
+    --c-left: #f59e0b;
+    --c-kb: #8b5cf6;
+    --top-bar-h: 0px;
+    --bottom-bar-h: 0px;
+    --composer-h: 0px;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+    --sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    --shadow: 0 2px 10px rgba(15, 23, 42, 0.08);
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-palette]) {
+      --bg: #0b0f17;
+      --bg-grid: rgba(255, 255, 255, 0.06);
+      --surface: rgba(22, 29, 42, 0.9);
+      --surface-solid: #161d2a;
+      --surface-alt: #1e2738;
+      --border: rgba(255, 255, 255, 0.12);
+      --text: #f1f5f9;
+      --text-muted: #94a3b8;
+      --accent: #60a5fa;
+      --accent-soft: rgba(96, 165, 250, 0.16);
+      --shadow: 0 2px 12px rgba(0, 0, 0, 0.35);
+    }
+  }
+
+  :root[data-palette="white"] {
+    --bg: #ffffff;
+    --bg-grid: rgba(15, 23, 42, 0.05);
+    --surface: rgba(248, 250, 252, 0.94);
+    --surface-solid: #ffffff;
+    --surface-alt: #f1f5f9;
+    --border: rgba(15, 23, 42, 0.12);
+    --text: #0f172a;
+    --text-muted: #475569;
+    --accent: #2563eb;
+    --accent-soft: rgba(37, 99, 235, 0.12);
+  }
+
+  :root[data-palette="black"] {
+    --bg: #000000;
+    --bg-grid: rgba(255, 255, 255, 0.07);
+    --surface: rgba(20, 20, 24, 0.92);
+    --surface-solid: #141418;
+    --surface-alt: #1f1f26;
+    --border: rgba(255, 255, 255, 0.14);
+    --text: #f8fafc;
+    --text-muted: #94a3b8;
+    --accent: #60a5fa;
+    --accent-soft: rgba(96, 165, 250, 0.18);
+  }
+
+  :root[data-palette="ocean"] {
+    --bg: #1565c0;
+    --bg-grid: rgba(255, 255, 255, 0.11);
+    --surface: rgba(13, 47, 99, 0.86);
+    --surface-solid: #0f3b7d;
+    --surface-alt: rgba(255, 255, 255, 0.12);
+    --border: rgba(255, 255, 255, 0.22);
+    --text: #ffffff;
+    --text-muted: #cfe4ff;
+    --accent: #7dd3fc;
+    --accent-soft: rgba(125, 211, 252, 0.2);
+  }
+
+  :root[data-palette="emerald"] {
+    --bg: #047857;
+    --bg-grid: rgba(255, 255, 255, 0.11);
+    --surface: rgba(6, 78, 59, 0.86);
+    --surface-solid: #065f46;
+    --surface-alt: rgba(255, 255, 255, 0.12);
+    --border: rgba(255, 255, 255, 0.22);
+    --text: #ffffff;
+    --text-muted: #d1fae5;
+    --accent: #6ee7b7;
+    --accent-soft: rgba(110, 231, 183, 0.2);
+  }
+
+  :root[data-palette="amber"] {
+    --bg: #c2410c;
+    --bg-grid: rgba(255, 255, 255, 0.11);
+    --surface: rgba(124, 45, 18, 0.86);
+    --surface-solid: #9a3412;
+    --surface-alt: rgba(255, 255, 255, 0.12);
+    --border: rgba(255, 255, 255, 0.22);
+    --text: #ffffff;
+    --text-muted: #ffedd5;
+    --accent: #fdba74;
+    --accent-soft: rgba(253, 186, 116, 0.2);
+  }
+
+  :root[data-palette="gradient"] {
+    --bg: #312e81;
+    --bg-grid: rgba(255, 255, 255, 0.09);
+    --surface: rgba(15, 23, 42, 0.78);
+    --surface-solid: #1e1b4b;
+    --surface-alt: rgba(255, 255, 255, 0.12);
+    --border: rgba(255, 255, 255, 0.22);
+    --text: #ffffff;
+    --text-muted: #cbd5e1;
+    --accent: #a5b4fc;
+    --accent-soft: rgba(165, 180, 252, 0.2);
+  }
+
+  * {
+    box-sizing: border-box;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  html {
+    background-color: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    font-size: 14px;
+    line-height: 1.45;
+    -webkit-text-size-adjust: 100%;
+    scroll-behavior: smooth;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    min-height: 100dvh;
+    background-color: var(--bg);
+    background-image:
+      linear-gradient(to right, var(--bg-grid) 1px, transparent 1px),
+      linear-gradient(to bottom, var(--bg-grid) 1px, transparent 1px);
+    background-size: 20px 20px;
+    background-attachment: local;
+    color: var(--text);
+    overflow-x: hidden;
+  }
+
+  :root[data-palette="gradient"] body {
+    background-image:
+      linear-gradient(to right, var(--bg-grid) 1px, transparent 1px),
+      linear-gradient(to bottom, var(--bg-grid) 1px, transparent 1px),
+      linear-gradient(155deg, #0ea5e9 0%, #6366f1 42%, #db2777 82%, #f59e0b 100%);
+    background-size: 20px 20px, 20px 20px, 100% 100%;
+  }
+
+  /* ===== Measurement Probes (invisible, fixed, exact) ===== */
+  .probe {
+    position: fixed;
+    top: 0;
+    left: 0;
+    pointer-events: none;
+    visibility: hidden;
+    z-index: -1;
+  }
+  #probe-safe {
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-right: env(safe-area-inset-right, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    padding-left: env(safe-area-inset-left, 0px);
+    width: env(safe-area-inset-left, 0px);
+    height: env(safe-area-inset-top, 0px);
+  }
+  #probe-safe-br {
+    width: env(safe-area-inset-right, 0px);
+    height: env(safe-area-inset-bottom, 0px);
+  }
+  #probe-max {
+    margin-top: env(safe-area-max-inset-top, 9999px);
+    margin-right: env(safe-area-max-inset-right, 9999px);
+    margin-bottom: env(safe-area-max-inset-bottom, 9999px);
+    margin-left: env(safe-area-max-inset-left, 9999px);
+  }
+  #probe-kb {
+    margin-top: env(keyboard-inset-top, 9999px);
+    margin-right: env(keyboard-inset-right, 9999px);
+    margin-bottom: env(keyboard-inset-bottom, 9999px);
+    margin-left: env(keyboard-inset-left, 9999px);
+    width: env(keyboard-inset-width, 9999px);
+    height: env(keyboard-inset-height, 9999px);
+  }
+  #probe-vh  { width: 100vw;  height: 100vh; }
+  #probe-svh { width: 100svw; height: 100svh; }
+  #probe-lvh { width: 100lvw; height: 100lvh; }
+  #probe-dvh { width: 100dvw; height: 100dvh; }
+
+  /* ===== Edge-to-Edge Visual Overlay Guides ===== */
+  #edge-guides {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: 900;
+    transition: opacity 0.18s ease;
+  }
+  body.guides-off #edge-guides {
+    opacity: 0;
+    visibility: hidden;
+  }
+
+  .inset-band {
+    position: fixed;
+    pointer-events: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    font-family: var(--mono);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    color: #fff;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.65);
+  }
+  .inset-band.empty {
+    display: none;
+  }
+  .inset-band.top {
+    top: 0; left: 0; right: 0;
+    height: env(safe-area-inset-top, 0px);
+    background: repeating-linear-gradient(
+      -45deg,
+      rgba(6, 182, 212, 0.42),
+      rgba(6, 182, 212, 0.42) 6px,
+      rgba(6, 182, 212, 0.22) 6px,
+      rgba(6, 182, 212, 0.22) 12px
+    );
+    border-bottom: 1.5px solid var(--c-top);
+  }
+  .inset-band.bottom {
+    bottom: 0; left: 0; right: 0;
+    height: env(safe-area-inset-bottom, 0px);
+    background: repeating-linear-gradient(
+      -45deg,
+      rgba(236, 72, 153, 0.42),
+      rgba(236, 72, 153, 0.42) 6px,
+      rgba(236, 72, 153, 0.22) 6px,
+      rgba(236, 72, 153, 0.22) 12px
+    );
+    border-top: 1.5px solid var(--c-bottom);
+  }
+  .inset-band.left {
+    top: 0; bottom: 0; left: 0;
+    width: env(safe-area-inset-left, 0px);
+    background: repeating-linear-gradient(
+      45deg,
+      rgba(245, 158, 11, 0.42),
+      rgba(245, 158, 11, 0.42) 6px,
+      rgba(245, 158, 11, 0.22) 6px,
+      rgba(245, 158, 11, 0.22) 12px
+    );
+    border-right: 1.5px solid var(--c-left);
+    writing-mode: vertical-rl;
+  }
+  .inset-band.right {
+    top: 0; bottom: 0; right: 0;
+    width: env(safe-area-inset-right, 0px);
+    background: repeating-linear-gradient(
+      45deg,
+      rgba(16, 185, 129, 0.42),
+      rgba(16, 185, 129, 0.42) 6px,
+      rgba(16, 185, 129, 0.22) 6px,
+      rgba(16, 185, 129, 0.22) 12px
+    );
+    border-left: 1.5px solid var(--c-right);
+    writing-mode: vertical-rl;
+  }
+
+  /* Safe-area inner frame */
+  .safe-frame {
+    position: fixed;
+    top: env(safe-area-inset-top, 0px);
+    right: env(safe-area-inset-right, 0px);
+    bottom: env(safe-area-inset-bottom, 0px);
+    left: env(safe-area-inset-left, 0px);
+    border: 1px dashed rgba(37, 99, 235, 0.55);
+    pointer-events: none;
+  }
+
+  /* Viewport physical edge bleed hairline & corner L-marks */
+  .bleed-border {
+    position: fixed;
+    inset: 0;
+    border: 2px solid rgba(239, 68, 68, 0.45);
+    pointer-events: none;
+  }
+  .corner-mark {
+    position: fixed;
+    width: 14px;
+    height: 14px;
+    pointer-events: none;
+  }
+  .corner-mark.tl { top: 0; left: 0; border-top: 3px solid #ef4444; border-left: 3px solid #ef4444; }
+  .corner-mark.tr { top: 0; right: 0; border-top: 3px solid #ef4444; border-right: 3px solid #ef4444; }
+  .corner-mark.bl { bottom: 0; left: 0; border-bottom: 3px solid #ef4444; border-left: 3px solid #ef4444; }
+  .corner-mark.br { bottom: 0; right: 0; border-bottom: 3px solid #ef4444; border-right: 3px solid #ef4444; }
+
+  /* ===== Simulated Fixed Top / Bottom Chrome ===== */
+  #sim-top-bar {
+    position: fixed;
+    top: 0; left: 0; right: 0;
+    z-index: 800;
+    display: none;
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-left: calc(14px + env(safe-area-inset-left, 0px));
+    padding-right: calc(14px + env(safe-area-inset-right, 0px));
+    background: var(--surface);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border-bottom: 1px solid var(--border);
+    box-shadow: var(--shadow);
+  }
+  body.sim-top #sim-top-bar { display: block; }
+  .sim-bar-inner {
+    height: 46px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-weight: 600;
+    font-size: 13px;
+  }
+
+  #sim-bottom-bar {
+    position: fixed;
+    bottom: 0; left: 0; right: 0;
+    z-index: 800;
+    display: none;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    padding-left: calc(10px + env(safe-area-inset-left, 0px));
+    padding-right: calc(10px + env(safe-area-inset-right, 0px));
+    background: var(--surface);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border-top: 1px solid var(--border);
+    box-shadow: 0 -2px 12px rgba(0, 0, 0, 0.08);
+  }
+  body.sim-bottom #sim-bottom-bar { display: block; }
+  .sim-tabs {
+    height: 50px;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    align-items: center;
+    text-align: center;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-muted);
+  }
+  .sim-tabs span.active { color: var(--accent); }
+
+  #sim-composer {
+    position: fixed;
+    bottom: 0; left: 0; right: 0;
+    z-index: 820;
+    display: none;
+    padding-top: 8px;
+    padding-left: calc(12px + env(safe-area-inset-left, 0px));
+    padding-right: calc(12px + env(safe-area-inset-right, 0px));
+    padding-bottom: max(8px, env(safe-area-inset-bottom, 0px), env(keyboard-inset-height, 0px));
+    background: var(--surface-solid);
+    border-top: 1px solid var(--border);
+    box-shadow: 0 -4px 16px rgba(0, 0, 0, 0.12);
+  }
+  body.sim-composer #sim-composer { display: flex; gap: 8px; align-items: center; }
+  #sim-composer input {
+    flex: 1;
+    min-width: 0;
+    padding: 9px 12px;
+    border-radius: 20px;
+    border: 1px solid var(--border);
+    background: var(--surface-alt);
+    color: var(--text);
+    font-size: 14px;
+    outline: none;
+  }
+  #sim-composer input:focus { border-color: var(--accent); }
+
+  /* ===== Floating Live Mini-HUD ===== */
+  #mini-hud {
+    position: fixed;
+    right: calc(10px + env(safe-area-inset-right, 0px));
+    bottom: calc(10px + env(safe-area-inset-bottom, 0px) + var(--bottom-bar-h) + var(--composer-h));
+    z-index: 860;
+    background: rgba(15, 23, 42, 0.86);
+    color: #f8fafc;
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 12px;
+    padding: 7px 10px;
+    font-family: var(--mono);
+    font-size: 11px;
+    line-height: 1.4;
+    box-shadow: 0 4px 18px rgba(0, 0, 0, 0.28);
+    max-width: calc(100vw - 20px);
+    transition: opacity 0.15s ease;
+  }
+  body.hud-off #mini-hud { display: none; }
+  #mini-hud .hud-row { display: flex; gap: 7px; flex-wrap: wrap; align-items: center; }
+  .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 3px; vertical-align: middle; }
+  .dot.t { background: var(--c-top); }
+  .dot.r { background: var(--c-right); }
+  .dot.b { background: var(--c-bottom); }
+  .dot.l { background: var(--c-left); }
+
+  /* ===== Main Page Content ===== */
+  main {
+    max-width: 780px;
+    margin: 0 auto;
+    padding-top: calc(14px + env(safe-area-inset-top, 0px) + var(--top-bar-h));
+    padding-right: calc(14px + env(safe-area-inset-right, 0px));
+    padding-bottom: calc(90px + env(safe-area-inset-bottom, 0px) + var(--bottom-bar-h) + var(--composer-h));
+    padding-left: calc(14px + env(safe-area-inset-left, 0px));
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .hero {
+    background: var(--surface-solid);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 14px 16px;
+    box-shadow: var(--shadow);
+  }
+  .hero-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 10px;
+  }
+  .hero h1 {
+    margin: 0;
+    font-size: 18px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+  }
+  .hero p {
+    margin: 4px 0 0;
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+  .pill-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 10px;
+  }
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 8px;
+    border-radius: 999px;
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 600;
+    background: var(--surface-alt);
+    border: 1px solid var(--border);
+    color: var(--text);
+  }
+  .badge.ok { border-color: rgba(16, 185, 129, 0.45); color: #059669; }
+  .badge.warn { border-color: rgba(245, 158, 11, 0.5); color: #d97706; }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-palette]) .badge.ok { color: #34d399; }
+    :root:not([data-palette]) .badge.warn { color: #fbbf24; }
+  }
+  :root[data-palette="ocean"] .badge.ok,
+  :root[data-palette="emerald"] .badge.ok,
+  :root[data-palette="amber"] .badge.ok,
+  :root[data-palette="gradient"] .badge.ok,
+  :root[data-palette="black"] .badge.ok { color: #6ee7b7; }
+  :root[data-palette="ocean"] .badge.warn,
+  :root[data-palette="emerald"] .badge.warn,
+  :root[data-palette="amber"] .badge.warn,
+  :root[data-palette="gradient"] .badge.warn,
+  :root[data-palette="black"] .badge.warn { color: #fcd34d; }
+
+  .card {
+    background: var(--surface-solid);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 14px 16px;
+    box-shadow: var(--shadow);
+  }
+  .card-title {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin: 0 0 10px;
+    font-size: 13px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-muted);
+  }
+
+  /* Safe-area 4-edge visual cards */
+  .inset-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  @media (min-width: 560px) {
+    .inset-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  }
+  .inset-box {
+    background: var(--surface-alt);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 10px 11px;
+    border-top-width: 3px;
+  }
+  .inset-box.t { border-top-color: var(--c-top); }
+  .inset-box.r { border-top-color: var(--c-right); }
+  .inset-box.b { border-top-color: var(--c-bottom); }
+  .inset-box.l { border-top-color: var(--c-left); }
+  .inset-label {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--text-muted);
+  }
+  .inset-val {
+    font-family: var(--mono);
+    font-size: 20px;
+    font-weight: 700;
+    margin-top: 2px;
+  }
+  .inset-sub {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--text-muted);
+    margin-top: 2px;
+  }
+
+  /* Mini device preview diagram */
+  .device-diagram-wrap {
+    margin-top: 10px;
+    display: flex;
+    justify-content: center;
+  }
+  .device-diagram {
+    position: relative;
+    width: 150px;
+    height: 220px;
+    border-radius: 18px;
+    border: 2px solid var(--border);
+    background: var(--surface-alt);
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .device-diagram.landscape {
+    width: 240px;
+    height: 136px;
+  }
+  .diag-band {
+    position: absolute;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: var(--mono);
+    font-size: 10px;
+    font-weight: 700;
+    color: #fff;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55);
+  }
+  .diag-t { top: 0; left: 0; right: 0; background: rgba(6, 182, 212, 0.65); }
+  .diag-b { bottom: 0; left: 0; right: 0; background: rgba(236, 72, 153, 0.65); }
+  .diag-l { top: 0; bottom: 0; left: 0; background: rgba(245, 158, 11, 0.65); writing-mode: vertical-rl; }
+  .diag-r { top: 0; bottom: 0; right: 0; background: rgba(16, 185, 129, 0.65); writing-mode: vertical-rl; }
+  .diag-center {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--text-muted);
+    text-align: center;
+    z-index: 1;
+    padding: 4px;
+  }
+
+  /* Key-value metric table */
+  .kv-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 8px;
+  }
+  .kv {
+    background: var(--surface-alt);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 8px 10px;
+  }
+  .kv-k {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--text-muted);
+    word-break: break-word;
+  }
+  .kv-v {
+    font-family: var(--mono);
+    font-size: 13px;
+    font-weight: 700;
+    margin-top: 2px;
+    word-break: break-word;
+  }
+
+  /* Controls & buttons */
+  .ctrl-group {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .ctrl-label {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-muted);
+    margin-bottom: 5px;
+  }
+  .btn-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  button.chip {
+    appearance: none;
+    border: 1px solid var(--border);
+    background: var(--surface-alt);
+    color: var(--text);
+    border-radius: 10px;
+    padding: 7px 11px;
+    font-family: var(--sans);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.14s ease, border-color 0.14s ease, transform 0.08s ease;
+  }
+  button.chip:active { transform: scale(0.97); }
+  button.chip.active {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #fff;
+  }
+  button.chip.mono { font-family: var(--mono); font-size: 11.5px; }
+
+  .swatch {
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    border: 2px solid var(--border);
+    cursor: pointer;
+    padding: 0;
+  }
+  .swatch.active {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  /* Input lab */
+  .test-input, .test-textarea {
+    width: 100%;
+    padding: 10px 12px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--surface-alt);
+    color: var(--text);
+    font-size: 14px;
+    font-family: var(--sans);
+    outline: none;
+  }
+  .test-input:focus, .test-textarea:focus {
+    border-color: var(--accent);
+  }
+
+  /* Sticky & Scroll Playground */
+  .sticky-probe {
+    position: sticky;
+    top: calc(env(safe-area-inset-top, 0px) + var(--top-bar-h));
+    z-index: 400;
+    background: var(--accent);
+    color: #fff;
+    border-radius: 12px;
+    padding: 9px 13px;
+    font-family: var(--mono);
+    font-size: 12px;
+    font-weight: 600;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    box-shadow: var(--shadow);
+  }
+  .scroll-track {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .ruler-card {
+    height: 180px;
+    border-radius: 14px;
+    border: 1px dashed var(--border);
+    background: var(--surface);
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .ruler-card .mark {
+    font-family: var(--mono);
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--accent);
+  }
+  .ruler-card .hint {
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+
+  /* Event Log */
+  #event-log {
+    font-family: var(--mono);
+    font-size: 11px;
+    line-height: 1.5;
+    max-height: 220px;
+    overflow-y: auto;
+    background: var(--surface-alt);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 8px 10px;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .log-line { padding: 2px 0; border-bottom: 1px solid var(--border); }
+  .log-line:last-child { border-bottom: none; }
+  .log-ts { color: var(--text-muted); margin-right: 6px; }
+
+  #toast {
+    position: fixed;
+    left: 50%;
+    bottom: calc(28px + env(safe-area-inset-bottom, 0px) + var(--bottom-bar-h) + var(--composer-h));
+    transform: translateX(-50%) translateY(16px);
+    background: rgba(15, 23, 42, 0.92);
+    color: #fff;
+    padding: 8px 14px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    opacity: 0;
+    pointer-events: none;
+    z-index: 999;
+    transition: opacity 0.18s ease, transform 0.18s ease;
+  }
+  #toast.show {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+  }
+
+  .ua-box {
+    margin-top: 8px;
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--text-muted);
+    word-break: break-all;
+    background: var(--surface-alt);
+    padding: 7px 9px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+  }
+</style>
+</head>
+<body>
+
+<!-- Invisible CSS Measurement Probes -->
+<div id="probe-safe" class="probe"></div>
+<div id="probe-safe-br" class="probe"></div>
+<div id="probe-max" class="probe"></div>
+<div id="probe-kb" class="probe"></div>
+<div id="probe-vh" class="probe"></div>
+<div id="probe-svh" class="probe"></div>
+<div id="probe-lvh" class="probe"></div>
+<div id="probe-dvh" class="probe"></div>
+
+<!-- Edge-to-Edge Visual Overlay Guides -->
+<div id="edge-guides" aria-hidden="true">
+  <div class="bleed-border"></div>
+  <div class="corner-mark tl"></div>
+  <div class="corner-mark tr"></div>
+  <div class="corner-mark bl"></div>
+  <div class="corner-mark br"></div>
+  <div class="inset-band top" id="band-top"></div>
+  <div class="inset-band right" id="band-right"></div>
+  <div class="inset-band bottom" id="band-bottom"></div>
+  <div class="inset-band left" id="band-left"></div>
+  <div class="safe-frame"></div>
+</div>
+
+<!-- Optional Simulated Fixed Top Bar -->
+<header id="sim-top-bar">
+  <div class="sim-bar-inner">
+    <span data-i18n="simTopTitle">Fixed Top Header (safe-area-inset-top)</span>
+    <button class="chip" id="btn-close-sim-top" type="button" data-i18n="hide">Hide</button>
+  </div>
+</header>
+
+<!-- Optional Simulated Fixed Bottom Bar -->
+<nav id="sim-bottom-bar">
+  <div class="sim-tabs">
+    <span class="active">Insets</span>
+    <span>Viewport</span>
+    <span>IME</span>
+    <span>Scroll</span>
+  </div>
+</nav>
+
+<!-- Optional Simulated Fixed Bottom Input Composer -->
+<div id="sim-composer">
+  <input id="composer-input" type="text" placeholder="Fixed bottom composer input..." data-i18n-ph="composerPh">
+  <button class="chip" id="btn-blur-composer" type="button" data-i18n="blur">Blur</button>
+  <button class="chip" id="btn-close-composer" type="button">✕</button>
+</div>
+
+<!-- Floating Live Mini-HUD -->
+<div id="mini-hud">
+  <div class="hud-row">
+    <span><i class="dot t"></i>T:<b id="hud-t">0</b></span>
+    <span><i class="dot r"></i>R:<b id="hud-r">0</b></span>
+    <span><i class="dot b"></i>B:<b id="hud-b">0</b></span>
+    <span><i class="dot l"></i>L:<b id="hud-l">0</b></span>
+  </div>
+  <div class="hud-row" style="margin-top:2px;color:#cbd5e1;">
+    <span>dvh:<b id="hud-dvh">0</b></span>
+    <span>vvH:<b id="hud-vvh">0</b></span>
+    <span>Y:<b id="hud-y">0</b></span>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<main>
+  <!-- Hero Header -->
+  <section class="hero">
+    <div class="hero-top">
+      <div>
+        <h1 data-i18n="title">CSS Insets &amp; Edge-to-Edge Lab</h1>
+        <p data-i18n="subtitle">Live diagnostics for safe-area-inset-*, dynamic viewport units, IME visual viewport, and full-bleed overlays.</p>
+      </div>
+      <button class="chip mono" id="btn-lang" type="button">中文</button>
+    </div>
+    <div class="pill-row" id="env-badges"></div>
+    <div class="ua-box" id="ua-text"></div>
+  </section>
+
+  <!-- 1. Safe-Area Insets -->
+  <section class="card">
+    <div class="card-title">
+      <span data-i18n="secSafeArea">1. CSS env(safe-area-inset-*)</span>
+      <span id="dpr-pill" class="badge">DPR 1x</span>
+    </div>
+    <div class="inset-grid">
+      <div class="inset-box t">
+        <div class="inset-label">top</div>
+        <div class="inset-val" id="val-top">0px</div>
+        <div class="inset-sub" id="sub-top">0 phys · max —</div>
+      </div>
+      <div class="inset-box r">
+        <div class="inset-label">right</div>
+        <div class="inset-val" id="val-right">0px</div>
+        <div class="inset-sub" id="sub-right">0 phys · max —</div>
+      </div>
+      <div class="inset-box b">
+        <div class="inset-label">bottom</div>
+        <div class="inset-val" id="val-bottom">0px</div>
+        <div class="inset-sub" id="sub-bottom">0 phys · max —</div>
+      </div>
+      <div class="inset-box l">
+        <div class="inset-label">left</div>
+        <div class="inset-val" id="val-left">0px</div>
+        <div class="inset-sub" id="sub-left">0 phys · max —</div>
+      </div>
+    </div>
+    <div class="device-diagram-wrap">
+      <div class="device-diagram" id="device-diagram">
+        <div class="diag-band diag-t" id="diag-t"></div>
+        <div class="diag-band diag-r" id="diag-r"></div>
+        <div class="diag-band diag-b" id="diag-b"></div>
+        <div class="diag-band diag-l" id="diag-l"></div>
+        <div class="diag-center" id="diag-center">Safe Area</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 2. Interactive Controls -->
+  <section class="card">
+    <div class="card-title">
+      <span data-i18n="secControls">2. Interactive Controls</span>
+      <button class="chip" id="btn-copy" type="button" data-i18n="copyDiag">Copy Diagnostics</button>
+    </div>
+    <div class="ctrl-group">
+      <div>
+        <div class="ctrl-label">meta viewport: <code>viewport-fit</code></div>
+        <div class="btn-row" id="grp-vfit">
+          <button class="chip mono active" data-vfit="cover" type="button">cover</button>
+          <button class="chip mono" data-vfit="contain" type="button">contain</button>
+          <button class="chip mono" data-vfit="auto" type="button">auto</button>
+        </div>
+      </div>
+
+      <div>
+        <div class="ctrl-label">meta viewport: <code>interactive-widget</code></div>
+        <div class="btn-row" id="grp-iwidget">
+          <button class="chip mono active" data-iwidget="resizes-visual" type="button">resizes-visual</button>
+          <button class="chip mono" data-iwidget="resizes-content" type="button">resizes-content</button>
+          <button class="chip mono" data-iwidget="overlays-content" type="button">overlays-content</button>
+        </div>
+      </div>
+
+      <div>
+        <div class="ctrl-label" data-i18n="lblOverlays">Visual Guides &amp; Fixed Chrome Simulation</div>
+        <div class="btn-row">
+          <button class="chip active" id="tog-guides" type="button" data-i18n="togGuides">Edge Guides</button>
+          <button class="chip active" id="tog-hud" type="button" data-i18n="togHud">Mini HUD</button>
+          <button class="chip" id="tog-top" type="button" data-i18n="togTop">Fixed Top Bar</button>
+          <button class="chip" id="tog-bottom" type="button" data-i18n="togBottom">Fixed Bottom Bar</button>
+          <button class="chip" id="tog-composer" type="button" data-i18n="togComposer">Fixed Composer</button>
+        </div>
+      </div>
+
+      <div>
+        <div class="ctrl-label" data-i18n="lblPalette">Page Background &amp; theme-color (Status Bar Contrast)</div>
+        <div class="btn-row" id="grp-palette" style="align-items:center;">
+          <button class="chip active" data-pal="system" type="button" data-i18n="palSystem">System</button>
+          <button class="swatch" data-pal="ocean" title="Ocean Blue" style="background:#1565c0;" type="button"></button>
+          <button class="swatch" data-pal="emerald" title="Emerald" style="background:#047857;" type="button"></button>
+          <button class="swatch" data-pal="amber" title="Amber" style="background:#c2410c;" type="button"></button>
+          <button class="swatch" data-pal="white" title="Pure White" style="background:#ffffff;" type="button"></button>
+          <button class="swatch" data-pal="black" title="Pure Black" style="background:#000000;" type="button"></button>
+          <button class="swatch" data-pal="gradient" title="Gradient" style="background:linear-gradient(135deg,#0ea5e9,#6366f1,#db2777);" type="button"></button>
+        </div>
+      </div>
+
+      <div>
+        <div class="ctrl-label" data-i18n="lblFullscreen">Fullscreen &amp; Orientation</div>
+        <div class="btn-row">
+          <button class="chip" id="btn-fs" type="button" data-i18n="enterFs">Enter Fullscreen</button>
+          <button class="chip" id="btn-orient-port" type="button" data-i18n="lockPort">Lock Portrait</button>
+          <button class="chip" id="btn-orient-land" type="button" data-i18n="lockLand">Lock Landscape</button>
+          <button class="chip" id="btn-orient-unlock" type="button" data-i18n="unlockOrient">Unlock</button>
+          <button class="chip" id="btn-vk-overlay" type="button">virtualKeyboard.overlaysContent: OFF</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3. Viewport & Dynamic Units -->
+  <section class="card">
+    <div class="card-title">
+      <span data-i18n="secViewport">3. Viewport &amp; Dynamic Units</span>
+      <span class="badge" id="orient-pill">—</span>
+    </div>
+    <div class="kv-grid">
+      <div class="kv"><div class="kv-k">innerWidth × innerHeight</div><div class="kv-v" id="m-inner">—</div></div>
+      <div class="kv"><div class="kv-k">clientWidth × clientHeight</div><div class="kv-v" id="m-client">—</div></div>
+      <div class="kv"><div class="kv-k">screen / avail</div><div class="kv-v" id="m-screen">—</div></div>
+      <div class="kv"><div class="kv-k">100vh / 100dvh</div><div class="kv-v" id="m-vh-dvh">—</div></div>
+      <div class="kv"><div class="kv-k">100svh / 100lvh</div><div class="kv-v" id="m-svh-lvh">—</div></div>
+      <div class="kv"><div class="kv-k">lvh − svh (toolbar Δ)</div><div class="kv-v" id="m-toolbar-delta">—</div></div>
+      <div class="kv"><div class="kv-k">visualViewport W × H</div><div class="kv-v" id="m-vv-size">—</div></div>
+      <div class="kv"><div class="kv-k">vv offset / scale</div><div class="kv-v" id="m-vv-offset">—</div></div>
+      <div class="kv"><div class="kv-k">innerH − vv.height</div><div class="kv-v" id="m-ime-delta">—</div></div>
+      <div class="kv"><div class="kv-k">safe-area-max-inset</div><div class="kv-v" id="m-max-inset">—</div></div>
+      <div class="kv"><div class="kv-k">keyboard-inset (CSS env)</div><div class="kv-v" id="m-kb-env">—</div></div>
+      <div class="kv"><div class="kv-k">virtualKeyboard.rect</div><div class="kv-v" id="m-vk-rect">—</div></div>
+    </div>
+  </section>
+
+  <!-- 4. IME / Keyboard Lab -->
+  <section class="card">
+    <div class="card-title">
+      <span data-i18n="secIme">4. IME &amp; Visual Viewport Lab</span>
+      <button class="chip" id="btn-blur-all" type="button" data-i18n="blur">Blur</button>
+    </div>
+    <div class="ctrl-group">
+      <input class="test-input" type="text" placeholder="Top text input — focus to test IME inset & visualViewport" data-i18n-ph="imeTopPh">
+      <textarea class="test-textarea" rows="2" placeholder="Multiline textarea — switch interactive-widget above while testing" data-i18n-ph="imeAreaPh"></textarea>
+    </div>
+  </section>
+
+  <!-- 5. Event Timeline -->
+  <section class="card">
+    <div class="card-title">
+      <span data-i18n="secLog">5. Live Inset &amp; Viewport Event Log</span>
+      <div class="btn-row">
+        <button class="chip" id="btn-snapshot" type="button" data-i18n="logNow">Log Snapshot</button>
+        <button class="chip" id="btn-clear-log" type="button" data-i18n="clear">Clear</button>
+      </div>
+    </div>
+    <div id="event-log"></div>
+  </section>
+
+  <!-- 6. Sticky & Auto-Hide Scroll Playground -->
+  <div class="sticky-probe" id="sticky-probe">
+    <span data-i18n="stickyLabel">position: sticky; top: env(safe-area-inset-top)</span>
+    <span id="sticky-scroll">Y: 0px</span>
+  </div>
+
+  <section class="card">
+    <div class="card-title">
+      <span data-i18n="secScroll">6. Auto-Hide Toolbar Scroll Track</span>
+      <div class="btn-row">
+        <button class="chip" id="btn-scroll-bottom" type="button" data-i18n="toBottom">Bottom</button>
+        <button class="chip" id="btn-scroll-top" type="button" data-i18n="toTop">Top</button>
+      </div>
+    </div>
+    <p style="margin:0 0 10px;font-size:12px;color:var(--text-muted);" data-i18n="scrollDesc">
+      Scroll down and up smoothly to trigger browser toolbar auto-hide. Watch the cyan/magenta edge bands and bottom-right Mini HUD update live.
+    </p>
+    <div class="scroll-track" id="scroll-track"></div>
+    <div style="margin-top:12px;">
+      <input class="test-input" type="text" placeholder="Bottom input — focus here to test keyboard scroll & safe-area-inset-bottom" data-i18n-ph="imeBottomPh">
+    </div>
+    <div class="btn-row" style="margin-top:10px;justify-content:flex-end;">
+      <button class="chip" id="btn-back-top" type="button" data-i18n="backToTop">Back to Top ↑</button>
+    </div>
+  </section>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  const I18N = {
+    en: {
+      title: 'CSS Insets & Edge-to-Edge Lab',
+      subtitle: 'Live diagnostics for safe-area-inset-*, dynamic viewport units, IME visual viewport, and full-bleed overlays.',
+      secSafeArea: '1. CSS env(safe-area-inset-*)',
+      secControls: '2. Interactive Controls',
+      secViewport: '3. Viewport & Dynamic Units',
+      secIme: '4. IME & Visual Viewport Lab',
+      secLog: '5. Live Inset & Viewport Event Log',
+      secScroll: '6. Auto-Hide Toolbar Scroll Track',
+      copyDiag: 'Copy Diagnostics',
+      lblOverlays: 'Visual Guides & Fixed Chrome Simulation',
+      togGuides: 'Edge Guides',
+      togHud: 'Mini HUD',
+      togTop: 'Fixed Top Bar',
+      togBottom: 'Fixed Bottom Bar',
+      togComposer: 'Fixed Composer',
+      lblPalette: 'Page Background & theme-color (Status Bar Contrast)',
+      palSystem: 'System',
+      lblFullscreen: 'Fullscreen & Orientation',
+      enterFs: 'Enter Fullscreen',
+      exitFs: 'Exit Fullscreen',
+      lockPort: 'Lock Portrait',
+      lockLand: 'Lock Landscape',
+      unlockOrient: 'Unlock',
+      blur: 'Blur',
+      hide: 'Hide',
+      logNow: 'Log Snapshot',
+      clear: 'Clear',
+      toBottom: 'Bottom',
+      toTop: 'Top',
+      backToTop: 'Back to Top ↑',
+      stickyLabel: 'position: sticky; top: env(safe-area-inset-top)',
+      simTopTitle: 'Fixed Top Header (safe-area-inset-top)',
+      scrollDesc: 'Scroll down and up smoothly to trigger browser toolbar auto-hide. Watch the cyan/magenta edge bands and bottom-right Mini HUD update live.',
+      imeTopPh: 'Top text input — focus to test IME inset & visualViewport',
+      imeAreaPh: 'Multiline textarea — switch interactive-widget above while testing',
+      imeBottomPh: 'Bottom input — focus here to test keyboard scroll & safe-area-inset-bottom',
+      composerPh: 'Fixed bottom composer input...',
+      copied: 'Diagnostics JSON copied to clipboard',
+      copyFailed: 'Copy failed',
+      fsUnsupported: 'Fullscreen API unavailable',
+      orientFailed: 'Orientation lock unsupported or requires fullscreen',
+      vkUnsupported: 'VirtualKeyboard API not supported in this engine',
+      langToggle: '中文',
+      rulerHint: 'Scroll smoothly to inspect dynamic toolbar auto-hide, dvh, and safe-area-inset transitions.',
+    },
+    zh: {
+      title: 'CSS Insets 与 Edge-to-Edge 测试页',
+      subtitle: '实时检测 safe-area-inset-*、动态视口单位、输入法 Visual Viewport 与全面屏边缘延展效果。',
+      secSafeArea: '1. CSS env(safe-area-inset-*) 安全区',
+      secControls: '2. 交互控制面板',
+      secViewport: '3. 视口与动态单位',
+      secIme: '4. 输入法与 Visual Viewport 测试',
+      secLog: '5. Insets 与视口变化日志',
+      secScroll: '6. 自动隐藏工具栏滚动区',
+      copyDiag: '复制诊断 JSON',
+      lblOverlays: '边缘参考线与模拟固定栏',
+      togGuides: '安全区遮罩线',
+      togHud: '悬浮监控窗',
+      togTop: '模拟固定顶栏',
+      togBottom: '模拟固定底栏',
+      togComposer: '模拟底部输入框',
+      lblPalette: '页面背景与 theme-color（测试状态栏取色/反色）',
+      palSystem: '跟随系统',
+      lblFullscreen: '全屏与屏幕方向',
+      enterFs: '进入网页全屏',
+      exitFs: '退出网页全屏',
+      lockPort: '锁定竖屏',
+      lockLand: '锁定横屏',
+      unlockOrient: '解除锁定',
+      blur: '收起键盘',
+      hide: '隐藏',
+      logNow: '记录快照',
+      clear: '清空',
+      toBottom: '滚到底部',
+      toTop: '回到顶部',
+      backToTop: '返回顶部 ↑',
+      stickyLabel: 'sticky 吸顶条：top: env(safe-area-inset-top)',
+      simTopTitle: '模拟固定顶栏 (safe-area-inset-top)',
+      scrollDesc: '上下滑动以触发浏览器操作栏自动隐藏/显示，观察四周安全区色带和右下角悬浮监控窗的实时变化。',
+      imeTopPh: '顶部输入框 —— 点击唤起输入法，观察 visualViewport 与安全区变化',
+      imeAreaPh: '多行文本框 —— 可配合上方 interactive-widget 开关对比效果',
+      imeBottomPh: '底部输入框 —— 测试软键盘弹出时的滚动与 safe-area-inset-bottom 归零',
+      composerPh: '固定底部聊天输入框（贴合安全区/键盘）...',
+      copied: '已复制诊断 JSON 到剪贴板',
+      copyFailed: '复制失败',
+      fsUnsupported: '当前引擎不支持 Fullscreen API',
+      orientFailed: '不支持锁定方向（部分引擎需先进入全屏）',
+      vkUnsupported: '当前引擎不支持 VirtualKeyboard API',
+      langToggle: 'EN',
+      rulerHint: '继续上下滑动以观察自动隐藏工具栏时 dvh 与 safe-area-inset-* 的动态过渡。',
+    },
+  };
+
+  let lang = (navigator.language || '').toLowerCase().startsWith('zh') ? 'zh' : 'en';
+  const t = (key) => (I18N[lang] && I18N[lang][key]) || I18N.en[key] || key;
+
+  const $ = (id) => document.getElementById(id);
+  const probeSafe = $('probe-safe');
+  const probeSafeBr = $('probe-safe-br');
+  const probeMax = $('probe-max');
+  const probeKb = $('probe-kb');
+  const probeVh = $('probe-vh');
+  const probeSvh = $('probe-svh');
+  const probeLvh = $('probe-lvh');
+  const probeDvh = $('probe-dvh');
+
+  const metaViewport = $('meta-viewport');
+  const metaThemeColor = $('meta-theme-color');
+  const eventLogEl = $('event-log');
+
+  let state = {
+    viewportFit: 'cover',
+    interactiveWidget: 'resizes-visual',
+    palette: 'system',
+    guides: true,
+    hud: true,
+    simTop: false,
+    simBottom: false,
+    simComposer: false,
+  };
+
+  const PALETTE_THEME_COLOR = {
+    ocean: '#1565c0',
+    emerald: '#047857',
+    amber: '#c2410c',
+    white: '#ffffff',
+    black: '#000000',
+    gradient: '#0ea5e9',
+  };
+
+  let toastTimer = null;
+  function showToast(msg) {
+    const el = $('toast');
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove('show'), 2000);
+  }
+
+  function fmt(n) {
+    if (n == null || Number.isNaN(n)) return '—';
+    const r = Math.round(n * 10) / 10;
+    return Number.isInteger(r) ? String(r) : r.toFixed(1);
+  }
+
+  function parseSentinelPx(str) {
+    const v = parseFloat(str);
+    if (!Number.isFinite(v) || Math.abs(v - 9999) < 0.5) return null;
+    return Math.round(v * 10) / 10;
+  }
+
+  function parseEngine() {
+    const ua = navigator.userAgent || '';
+    const chrome = ua.match(/Chrome\/(\d+(?:\.\d+)?)/);
+    const gecko = ua.match(/Gecko\/[^\s]+\s+Firefox\/(\d+(?:\.\d+)?)/) || ua.match(/rv:(\d+(?:\.\d+)?)\) Gecko/);
+    const android = ua.match(/Android\s+([\d.]+)/);
+    const isWv = /; wv\)/.test(ua);
+    return {
+      engine: chrome ? (isWv ? `WebView M${chrome[1].split('.')[0]}` : `Chromium ${chrome[1].split('.')[0]}`)
+        : gecko ? `Gecko ${gecko[1]}` : 'Unknown',
+      chromeMajor: chrome ? parseInt(chrome[1], 10) : null,
+      android: android ? `Android ${android[1]}` : null,
+      ua,
+    };
+  }
+
+  function buildScrollTrack() {
+    const track = $('scroll-track');
+    track.innerHTML = '';
+    for (let y = 200; y <= 2400; y += 200) {
+      const card = document.createElement('div');
+      card.className = 'ruler-card';
+      card.innerHTML =
+        `<div class="mark">Marker +${y}px</div>` +
+        `<div class="hint" data-i18n="rulerHint">${t('rulerHint')}</div>` +
+        `<div style="font-family:var(--mono);font-size:11px;color:var(--text-muted);display:flex;justify-content:space-between;">` +
+        `<span>env(safe-area-inset-top) / bottom</span><span>#${y / 200}/12</span></div>`;
+      track.appendChild(card);
+    }
+  }
+
+  function applyI18n() {
+    document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
+    document.querySelectorAll('[data-i18n]').forEach((el) => {
+      const key = el.getAttribute('data-i18n');
+      if (key === 'enterFs' && document.fullscreenElement) {
+        el.textContent = t('exitFs');
+      } else {
+        el.textContent = t(key);
+      }
+    });
+    document.querySelectorAll('[data-i18n-ph]').forEach((el) => {
+      el.setAttribute('placeholder', t(el.getAttribute('data-i18n-ph')));
+    });
+    $('btn-lang').textContent = t('langToggle');
+  }
+
+  function updateMetaViewport() {
+    metaViewport.setAttribute(
+      'content',
+      `width=device-width, initial-scale=1, viewport-fit=${state.viewportFit}, interactive-widget=${state.interactiveWidget}`
+    );
+    logEvent('meta-viewport', `viewport-fit=${state.viewportFit}, interactive-widget=${state.interactiveWidget}`);
+    requestAnimationFrame(() => readAll('meta'));
+  }
+
+  function updateThemeColor() {
+    if (state.palette === 'system') {
+      document.documentElement.removeAttribute('data-palette');
+      const dark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+      metaThemeColor.setAttribute('content', dark ? '#0b0f17' : '#f5f7fb');
+    } else {
+      document.documentElement.setAttribute('data-palette', state.palette);
+      metaThemeColor.setAttribute('content', PALETTE_THEME_COLOR[state.palette] || '#f5f7fb');
+    }
+  }
+
+  function syncSimulatedChromeVars() {
+    document.body.classList.toggle('guides-off', !state.guides);
+    document.body.classList.toggle('hud-off', !state.hud);
+    document.body.classList.toggle('sim-top', state.simTop);
+    document.body.classList.toggle('sim-bottom', state.simBottom);
+    document.body.classList.toggle('sim-composer', state.simComposer);
+
+    document.documentElement.style.setProperty('--top-bar-h', state.simTop ? '46px' : '0px');
+    document.documentElement.style.setProperty('--bottom-bar-h', state.simBottom ? '50px' : '0px');
+    document.documentElement.style.setProperty('--composer-h', state.simComposer ? '56px' : '0px');
+  }
+
+  const logEntries = [];
+  function logEvent(source, detail) {
+    const now = new Date();
+    const ts = now.toTimeString().slice(0, 8) + '.' + String(now.getMilliseconds()).padStart(3, '0');
+    logEntries.unshift({ ts, source, detail });
+    if (logEntries.length > 60) logEntries.length = 60;
+    const line = document.createElement('div');
+    line.className = 'log-line';
+    line.innerHTML = `<span class="log-ts">${ts}</span><b>[${source}]</b> ${detail}`;
+    eventLogEl.prepend(line);
+    while (eventLogEl.children.length > 60) eventLogEl.removeChild(eventLogEl.lastChild);
+  }
+
+  const textCache = Object.create(null);
+  function setText(id, val) {
+    const str = String(val);
+    if (textCache[id] === str) return;
+    textCache[id] = str;
+    $(id).textContent = str;
+  }
+
+  let logDebounceTimer = null;
+  function logEventDebounced(source, detail) {
+    clearTimeout(logDebounceTimer);
+    logDebounceTimer = setTimeout(() => logEvent(source, detail), 160);
+  }
+
+  let lastSignature = '';
+  let lastSnapshot = null;
+
+  function readAll(reason) {
+    const dpr = window.devicePixelRatio || 1;
+    const csSafe = getComputedStyle(probeSafe);
+    const top = parseFloat(csSafe.paddingTop) || 0;
+    const right = parseFloat(csSafe.paddingRight) || 0;
+    const bottom = parseFloat(csSafe.paddingBottom) || 0;
+    const left = parseFloat(csSafe.paddingLeft) || 0;
+
+    const csMax = getComputedStyle(probeMax);
+    const maxTop = parseSentinelPx(csMax.marginTop);
+    const maxRight = parseSentinelPx(csMax.marginRight);
+    const maxBottom = parseSentinelPx(csMax.marginBottom);
+    const maxLeft = parseSentinelPx(csMax.marginLeft);
+    const hasMaxInset = maxTop !== null || maxRight !== null || maxBottom !== null || maxLeft !== null;
+
+    const csKb = getComputedStyle(probeKb);
+    const kbH = parseSentinelPx(csKb.height);
+    const kbW = parseSentinelPx(csKb.width);
+    const kbB = parseSentinelPx(csKb.marginBottom);
+    const hasKbEnv = kbH !== null || kbB !== null;
+
+    const rVh = probeVh.getBoundingClientRect();
+    const rSvh = probeSvh.getBoundingClientRect();
+    const rLvh = probeLvh.getBoundingClientRect();
+    const rDvh = probeDvh.getBoundingClientRect();
+    const dvhSupported = CSS.supports && CSS.supports('height', '100dvh');
+
+    const vv = window.visualViewport;
+    const vvW = vv ? vv.width : null;
+    const vvH = vv ? vv.height : null;
+    const vvOffT = vv ? vv.offsetTop : null;
+    const vvOffL = vv ? vv.offsetLeft : null;
+    const vvScale = vv ? vv.scale : null;
+
+    const vk = navigator.virtualKeyboard;
+    const vkRect = vk && vk.boundingRect ? vk.boundingRect : null;
+
+    const orientType = (screen.orientation && screen.orientation.type) || (window.innerWidth > window.innerHeight ? 'landscape' : 'portrait');
+    const orientAngle = (screen.orientation && typeof screen.orientation.angle === 'number') ? screen.orientation.angle : 0;
+    const isLandscape = window.innerWidth > window.innerHeight;
+    const isFs = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+    const isDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+    const scrollY = Math.round(window.scrollY || document.documentElement.scrollTop || 0);
+
+    // Update 4 edge cards
+    setText('dpr-pill', `DPR ${fmt(dpr)}x`);
+    setText('val-top', `${fmt(top)}px`);
+    setText('val-right', `${fmt(right)}px`);
+    setText('val-bottom', `${fmt(bottom)}px`);
+    setText('val-left', `${fmt(left)}px`);
+
+    setText('sub-top', `${Math.round(top * dpr)} phys · max ${maxTop !== null ? fmt(maxTop) + 'px' : '—'}`);
+    setText('sub-right', `${Math.round(right * dpr)} phys · max ${maxRight !== null ? fmt(maxRight) + 'px' : '—'}`);
+    setText('sub-bottom', `${Math.round(bottom * dpr)} phys · max ${maxBottom !== null ? fmt(maxBottom) + 'px' : '—'}`);
+    setText('sub-left', `${Math.round(left * dpr)} phys · max ${maxLeft !== null ? fmt(maxLeft) + 'px' : '—'}`);
+
+    // Update overlay edge band labels & visibility
+    $('band-top').classList.toggle('empty', top <= 0);
+    $('band-bottom').classList.toggle('empty', bottom <= 0);
+    $('band-left').classList.toggle('empty', left <= 0);
+    $('band-right').classList.toggle('empty', right <= 0);
+    setText('band-top', top >= 14 ? `safe-area-inset-top: ${fmt(top)}px` : '');
+    setText('band-bottom', bottom >= 14 ? `safe-area-inset-bottom: ${fmt(bottom)}px` : '');
+    setText('band-left', left >= 14 ? `L:${fmt(left)}px` : '');
+    setText('band-right', right >= 14 ? `R:${fmt(right)}px` : '');
+
+    // Update visual device diagram
+    const diag = $('device-diagram');
+    diag.classList.toggle('landscape', isLandscape);
+    const scaleH = (isLandscape ? 136 : 220) / Math.max(window.innerHeight, 1);
+    const scaleW = (isLandscape ? 240 : 150) / Math.max(window.innerWidth, 1);
+    const dT = top > 0 ? Math.max(14, Math.min(48, top * scaleH * 1.4)) : 0;
+    const dB = bottom > 0 ? Math.max(14, Math.min(48, bottom * scaleH * 1.4)) : 0;
+    const dL = left > 0 ? Math.max(14, Math.min(48, left * scaleW * 1.4)) : 0;
+    const dR = right > 0 ? Math.max(14, Math.min(48, right * scaleW * 1.4)) : 0;
+    $('diag-t').style.height = dT + 'px';
+    setText('diag-t', top > 0 ? `${fmt(top)}` : '');
+    $('diag-b').style.height = dB + 'px';
+    setText('diag-b', bottom > 0 ? `${fmt(bottom)}` : '');
+    $('diag-l').style.width = dL + 'px';
+    setText('diag-l', left > 0 ? `${fmt(left)}` : '');
+    $('diag-r').style.width = dR + 'px';
+    setText('diag-r', right > 0 ? `${fmt(right)}` : '');
+    setText('diag-center', `${window.innerWidth}×${window.innerHeight}`);
+
+    // Update Mini HUD & Sticky
+    setText('hud-t', fmt(top));
+    setText('hud-r', fmt(right));
+    setText('hud-b', fmt(bottom));
+    setText('hud-l', fmt(left));
+    setText('hud-dvh', fmt(dvhSupported ? rDvh.height : window.innerHeight));
+    setText('hud-vvh', vvH != null ? fmt(vvH) : '—');
+    setText('hud-y', String(scrollY));
+    setText('sticky-scroll', `Y: ${scrollY}px`);
+
+    // Update Viewport & Dynamic Units metrics
+    setText('orient-pill', `${orientType} (${orientAngle}°)`);
+    setText('m-inner', `${window.innerWidth} × ${window.innerHeight}`);
+    setText('m-client', `${document.documentElement.clientWidth} × ${document.documentElement.clientHeight}`);
+    setText('m-screen', `${screen.width}×${screen.height} / ${screen.availWidth}×${screen.availHeight}`);
+    setText('m-vh-dvh', `${fmt(rVh.height)} / ${dvhSupported ? fmt(rDvh.height) : 'N/A'}`);
+    setText('m-svh-lvh', dvhSupported ? `${fmt(rSvh.height)} / ${fmt(rLvh.height)}` : 'N/A');
+    setText('m-toolbar-delta', dvhSupported ? `${fmt(rLvh.height - rSvh.height)}px` : 'N/A');
+    setText('m-vv-size', vv ? `${fmt(vvW)} × ${fmt(vvH)}` : 'Unsupported');
+    setText('m-vv-offset', vv ? `${fmt(vvOffL)},${fmt(vvOffT)} · ${fmt(vvScale)}x` : '—');
+    setText('m-ime-delta', vv ? `${fmt(window.innerHeight - vvH)}px` : '—');
+    setText('m-max-inset', hasMaxInset
+      ? `${fmt(maxTop)} / ${fmt(maxRight)} / ${fmt(maxBottom)} / ${fmt(maxLeft)}`
+      : 'Unsupported');
+    setText('m-kb-env', hasKbEnv
+      ? `H:${fmt(kbH)} W:${fmt(kbW)} B:${fmt(kbB)}`
+      : 'Unsupported');
+    setText('m-vk-rect', vkRect
+      ? `${fmt(vkRect.width)}×${fmt(vkRect.height)} @${fmt(vkRect.x)},${fmt(vkRect.y)}`
+      : (vk ? '0×0' : 'Unsupported'));
+
+    // Update environment badges (only write DOM when changed)
+    const eng = parseEngine();
+    if ($('ua-text').textContent !== eng.ua) $('ua-text').textContent = eng.ua;
+    const badges = [
+      { text: eng.engine, cls: eng.chromeMajor && eng.chromeMajor >= 144 ? 'ok' : '' },
+      eng.android ? { text: eng.android, cls: '' } : null,
+      { text: isDark ? 'dark' : 'light', cls: '' },
+      { text: isFs ? 'fullscreen: ON' : 'fullscreen: OFF', cls: isFs ? 'ok' : '' },
+      { text: `viewport-fit=${state.viewportFit}`, cls: state.viewportFit === 'cover' ? 'ok' : 'warn' },
+      { text: `max-inset: ${hasMaxInset ? 'YES' : 'NO'}`, cls: hasMaxInset ? 'ok' : '' },
+      { text: `dvh: ${dvhSupported ? 'YES' : 'NO'}`, cls: dvhSupported ? 'ok' : 'warn' },
+    ].filter(Boolean);
+    const badgesHtml = badges
+      .map((b) => `<span class="badge ${b.cls}">${b.text}</span>`)
+      .join('');
+    if (badgesHtml !== lastBadgesHtml) {
+      lastBadgesHtml = badgesHtml;
+      $('env-badges').innerHTML = badgesHtml;
+    }
+
+    // Update fullscreen button label
+    $('btn-fs').textContent = isFs ? t('exitFs') : t('enterFs');
+    $('btn-fs').classList.toggle('active', isFs);
+
+    // Update VK button
+    if (vk) {
+      $('btn-vk-overlay').textContent = `virtualKeyboard.overlaysContent: ${vk.overlaysContent ? 'ON' : 'OFF'}`;
+      $('btn-vk-overlay').classList.toggle('active', Boolean(vk.overlaysContent));
+    }
+
+    const snapshot = {
+      timestamp: new Date().toISOString(),
+      engine: eng,
+      metaViewport: metaViewport.getAttribute('content'),
+      devicePixelRatio: dpr,
+      fullscreen: isFs,
+      colorScheme: isDark ? 'dark' : 'light',
+      orientation: { type: orientType, angle: orientAngle },
+      safeAreaInset: { top, right, bottom, left },
+      safeAreaMaxInset: hasMaxInset ? { top: maxTop, right: maxRight, bottom: maxBottom, left: maxLeft } : null,
+      keyboardInsetEnv: hasKbEnv ? { width: kbW, height: kbH, bottom: kbB } : null,
+      viewport: {
+        innerWidth: window.innerWidth,
+        innerHeight: window.innerHeight,
+        clientWidth: document.documentElement.clientWidth,
+        clientHeight: document.documentElement.clientHeight,
+        outerWidth: window.outerWidth,
+        outerHeight: window.outerHeight,
+        screenWidth: screen.width,
+        screenHeight: screen.height,
+        availWidth: screen.availWidth,
+        availHeight: screen.availHeight,
+        vh: Math.round(rVh.height * 10) / 10,
+        svh: dvhSupported ? Math.round(rSvh.height * 10) / 10 : null,
+        lvh: dvhSupported ? Math.round(rLvh.height * 10) / 10 : null,
+        dvh: dvhSupported ? Math.round(rDvh.height * 10) / 10 : null,
+      },
+      visualViewport: vv ? {
+        width: Math.round(vvW * 10) / 10,
+        height: Math.round(vvH * 10) / 10,
+        offsetTop: Math.round(vvOffT * 10) / 10,
+        offsetLeft: Math.round(vvOffL * 10) / 10,
+        scale: Math.round(vvScale * 100) / 100,
+      } : null,
+      virtualKeyboard: vk ? {
+        overlaysContent: Boolean(vk.overlaysContent),
+        boundingRect: vkRect ? { x: vkRect.x, y: vkRect.y, width: vkRect.width, height: vkRect.height } : null,
+      } : null,
+    };
+    lastSnapshot = snapshot;
+
+    const sig = [
+      top, right, bottom, left,
+      window.innerWidth, window.innerHeight,
+      Math.round(rDvh.height),
+      vvH != null ? Math.round(vvH) : '-',
+      isFs ? 1 : 0,
+      orientType,
+    ].join('|');
+
+    if (sig !== lastSignature) {
+      const prev = lastSignature;
+      lastSignature = sig;
+      const msg = `insets(${fmt(top)},${fmt(right)},${fmt(bottom)},${fmt(left)}) inner(${window.innerWidth}×${window.innerHeight}) dvh=${fmt(rDvh.height)} vvH=${vvH != null ? fmt(vvH) : '—'}`;
+      if (reason === 'init' || reason === 'manual') logEvent(reason, msg);
+      else logEventDebounced(reason || (prev ? 'change' : 'init'), msg);
+    }
+  }
+
+  // ===== Wire Event Listeners =====
+  $('btn-lang').addEventListener('click', () => {
+    lang = lang === 'zh' ? 'en' : 'zh';
+    applyI18n();
+  });
+
+  $('grp-vfit').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-vfit]');
+    if (!btn) return;
+    state.viewportFit = btn.getAttribute('data-vfit');
+    $('grp-vfit').querySelectorAll('[data-vfit]').forEach((b) => b.classList.toggle('active', b === btn));
+    updateMetaViewport();
+  });
+
+  $('grp-iwidget').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-iwidget]');
+    if (!btn) return;
+    state.interactiveWidget = btn.getAttribute('data-iwidget');
+    $('grp-iwidget').querySelectorAll('[data-iwidget]').forEach((b) => b.classList.toggle('active', b === btn));
+    updateMetaViewport();
+  });
+
+  $('tog-guides').addEventListener('click', () => {
+    state.guides = !state.guides;
+    $('tog-guides').classList.toggle('active', state.guides);
+    syncSimulatedChromeVars();
+  });
+  $('tog-hud').addEventListener('click', () => {
+    state.hud = !state.hud;
+    $('tog-hud').classList.toggle('active', state.hud);
+    syncSimulatedChromeVars();
+  });
+  $('tog-top').addEventListener('click', () => {
+    state.simTop = !state.simTop;
+    $('tog-top').classList.toggle('active', state.simTop);
+    syncSimulatedChromeVars();
+  });
+  $('btn-close-sim-top').addEventListener('click', () => {
+    state.simTop = false;
+    $('tog-top').classList.remove('active');
+    syncSimulatedChromeVars();
+  });
+  $('tog-bottom').addEventListener('click', () => {
+    state.simBottom = !state.simBottom;
+    if (state.simBottom) {
+      state.simComposer = false;
+      $('tog-composer').classList.remove('active');
+    }
+    $('tog-bottom').classList.toggle('active', state.simBottom);
+    syncSimulatedChromeVars();
+  });
+  $('tog-composer').addEventListener('click', () => {
+    state.simComposer = !state.simComposer;
+    if (state.simComposer) {
+      state.simBottom = false;
+      $('tog-bottom').classList.remove('active');
+    }
+    $('tog-composer').classList.toggle('active', state.simComposer);
+    syncSimulatedChromeVars();
+    if (state.simComposer) $('composer-input').focus();
+  });
+  $('btn-close-composer').addEventListener('click', () => {
+    state.simComposer = false;
+    $('tog-composer').classList.remove('active');
+    syncSimulatedChromeVars();
+  });
+
+  $('grp-palette').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-pal]');
+    if (!btn) return;
+    state.palette = btn.getAttribute('data-pal');
+    $('grp-palette').querySelectorAll('[data-pal]').forEach((b) => b.classList.toggle('active', b === btn));
+    updateThemeColor();
+    logEvent('palette', `${state.palette} (theme-color=${metaThemeColor.getAttribute('content')})`);
+  });
+
+  $('btn-fs').addEventListener('click', async () => {
+    try {
+      if (document.fullscreenElement || document.webkitFullscreenElement) {
+        if (document.exitFullscreen) await document.exitFullscreen();
+        else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+      } else {
+        const el = document.documentElement;
+        if (el.requestFullscreen) await el.requestFullscreen();
+        else if (el.webkitRequestFullscreen) el.webkitRequestFullscreen();
+        else showToast(t('fsUnsupported'));
+      }
+    } catch (err) {
+      showToast(t('fsUnsupported'));
+      logEvent('fullscreen-err', String(err && err.message || err));
+    }
+  });
+
+  async function tryLockOrientation(mode) {
+    try {
+      if (!screen.orientation) throw new Error('No screen.orientation');
+      if (mode === 'unlock') {
+        screen.orientation.unlock();
+        logEvent('orientation', 'unlock');
+      } else {
+        await screen.orientation.lock(mode);
+        logEvent('orientation', `lock(${mode})`);
+      }
+    } catch (err) {
+      showToast(t('orientFailed'));
+      logEvent('orientation-err', String(err && err.message || err));
+    }
+  }
+  $('btn-orient-port').addEventListener('click', () => tryLockOrientation('portrait'));
+  $('btn-orient-land').addEventListener('click', () => tryLockOrientation('landscape'));
+  $('btn-orient-unlock').addEventListener('click', () => tryLockOrientation('unlock'));
+
+  $('btn-vk-overlay').addEventListener('click', () => {
+    if (!navigator.virtualKeyboard) {
+      showToast(t('vkUnsupported'));
+      return;
+    }
+    navigator.virtualKeyboard.overlaysContent = !navigator.virtualKeyboard.overlaysContent;
+    logEvent('virtualKeyboard', `overlaysContent=${navigator.virtualKeyboard.overlaysContent}`);
+    readAll('vk');
+  });
+
+  function blurActive() {
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  }
+  $('btn-blur-all').addEventListener('click', blurActive);
+  $('btn-blur-composer').addEventListener('click', blurActive);
+
+  $('btn-snapshot').addEventListener('click', () => {
+    lastSignature = '';
+    readAll('manual');
+  });
+  $('btn-clear-log').addEventListener('click', () => {
+    logEntries.length = 0;
+    eventLogEl.innerHTML = '';
+  });
+
+  $('btn-scroll-bottom').addEventListener('click', () => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' }));
+  $('btn-scroll-top').addEventListener('click', () => window.scrollTo({ top: 0, behavior: 'smooth' }));
+  $('btn-back-top').addEventListener('click', () => window.scrollTo({ top: 0, behavior: 'smooth' }));
+
+  $('btn-copy').addEventListener('click', async () => {
+    readAll();
+    const payload = JSON.stringify({ ...lastSnapshot, recentLog: logEntries.slice(0, 20) }, null, 2);
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(payload);
+        showToast(t('copied'));
+        return;
+      }
+    } catch (_) {}
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = payload;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      showToast(ok ? t('copied') : t('copyFailed'));
+    } catch (_) {
+      showToast(t('copyFailed'));
+    }
+  });
+
+  // Live observation hooks
+  let lastBadgesHtml = '';
+  let rafScheduled = false;
+  let scrollRafScheduled = false;
+  function scheduleRead(reason) {
+    if (rafScheduled) return;
+    rafScheduled = true;
+    requestAnimationFrame(() => {
+      rafScheduled = false;
+      readAll(reason);
+    });
+  }
+  function scheduleScrollOnly() {
+    if (scrollRafScheduled) return;
+    scrollRafScheduled = true;
+    requestAnimationFrame(() => {
+      scrollRafScheduled = false;
+      const y = Math.round(window.scrollY || document.documentElement.scrollTop || 0);
+      $('hud-y').textContent = String(y);
+      $('sticky-scroll').textContent = `Y: ${y}px`;
+    });
+  }
+
+  window.addEventListener('resize', () => scheduleRead('resize'));
+  window.addEventListener('scroll', scheduleScrollOnly, { passive: true });
+  window.addEventListener('orientationchange', () => scheduleRead('orientation'));
+  document.addEventListener('fullscreenchange', () => scheduleRead('fullscreen'));
+  document.addEventListener('webkitfullscreenchange', () => scheduleRead('fullscreen'));
+
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', () => scheduleRead('vv-resize'));
+    window.visualViewport.addEventListener('scroll', () => scheduleRead('vv-scroll'));
+  }
+  if (navigator.virtualKeyboard) {
+    navigator.virtualKeyboard.addEventListener('geometrychange', () => scheduleRead('vk-geom'));
+  }
+  if (window.matchMedia) {
+    const mqDark = window.matchMedia('(prefers-color-scheme: dark)');
+    if (mqDark.addEventListener) {
+      mqDark.addEventListener('change', () => {
+        updateThemeColor();
+        scheduleRead('color-scheme');
+      });
+    }
+  }
+  if (typeof ResizeObserver !== 'undefined') {
+    const ro = new ResizeObserver(() => scheduleRead('probe-ro'));
+    ro.observe(probeSafe);
+    ro.observe(probeSafeBr);
+    ro.observe(probeDvh);
+    ro.observe(probeSvh);
+    ro.observe(probeLvh);
+  }
+
+  // Fallback low-frequency watcher for engines that update env() without firing ResizeObserver
+  setInterval(() => readAll('poll'), 250);
+
+  // Initialize
+  buildScrollTrack();
+  applyI18n();
+  updateThemeColor();
+  syncSimulatedChromeVars();
+  readAll('init');
+})();
+</script>
+</body>
+</html>

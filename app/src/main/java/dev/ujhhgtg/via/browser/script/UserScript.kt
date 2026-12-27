@@ -9,6 +9,42 @@ import org.json.JSONObject
 
 enum class ScriptRunAt(val value: Int) { START(1), END(2), IDLE(4), CONTEXT_MENU(8) }
 
+/** Bit flags for userscript `@grant` permissions (shared by [UserScript] and [GmApiSource]). */
+object GmGrant {
+    const val GM_SET_VALUE = 1 shl 0
+    const val GM_GET_VALUE = 1 shl 1
+    const val GM_LIST_VALUES = 1 shl 2
+    const val GM_DELETE_VALUE = 1 shl 3
+    const val GM_GET_RESOURCE_URL = 1 shl 4
+    const val GM_GET_RESOURCE_TEXT = 1 shl 5
+    const val GM_ADD_STYLE = 1 shl 6
+    const val GM_ADD_ELEMENT = 1 shl 7
+    const val GM_XHR = 1 shl 8
+    const val GM_LOG = 1 shl 9
+    const val GM_SET_CLIPBOARD = 1 shl 10
+    const val GM_DOWNLOAD = 1 shl 11
+    const val GM_INFO = 1 shl 12
+    const val GM_ADD_VALUE_CHANGE_LISTENER = 1 shl 13
+    const val GM_REMOVE_VALUE_CHANGE_LISTENER = 1 shl 14
+    const val GM_OPEN_IN_TAB = 1 shl 15
+    const val GM_REGISTER_MENU_COMMAND = 1 shl 16
+    const val GM_UNREGISTER_MENU_COMMAND = 1 shl 17
+    const val GM_NOTIFICATION = 1 shl 18
+    const val GM_DOT_INFO = 1 shl 19
+    const val GM_DOT_DELETE_VALUE = 1 shl 20
+    const val GM_DOT_GET_VALUE = 1 shl 21
+    const val GM_DOT_LIST_VALUES = 1 shl 22
+    const val GM_DOT_SET_VALUE = 1 shl 23
+    const val GM_DOT_ADD_STYLE = 1 shl 24
+    const val GM_DOT_ADD_ELEMENT = 1 shl 25
+    const val GM_DOT_GET_RESOURCE_URL = 1 shl 26
+    const val GM_DOT_NOTIFICATION = 1 shl 27
+    const val GM_DOT_OPEN_IN_TAB = 1 shl 28
+    const val GM_DOT_REGISTER_MENU_COMMAND = 1 shl 29
+    const val GM_DOT_SET_CLIPBOARD = 1 shl 30
+    const val GM_DOT_XHR = 1 shl 31 // Int.MIN_VALUE
+}
+
 /** r5.a/b/c: content is the complete original script, including its metadata block. */
 data class UserScript(
     val id: Int = 0,
@@ -171,15 +207,38 @@ data class UserScript(
         fun grantsForMask(mask: Int): List<String> = GRANT_BITS.filterValues { it != 0 && mask and it != 0 }.keys.toList()
         // All mappings are taken from r5.a.b; dotted GM methods have separate permission bits.
         private val GRANT_BITS = linkedMapOf(
-            "GM_setValue" to 1, "GM_getValue" to 2, "GM_listValues" to 4, "GM_deleteValue" to 8,
-            "GM_getResourceURL" to 16, "GM_getResourceText" to 32, "GM_addStyle" to 64, "GM_addElement" to 128,
-            "GM_xmlhttpRequest" to 256, "GM_log" to 512, "GM_setClipboard" to 1024, "GM_download" to 2048,
-            "GM_info" to 4096, "GM_addValueChangeListener" to 8192, "GM_removeValueChangeListener" to 16384,
-            "GM_openInTab" to 32768, "GM_registerMenuCommand" to 65536, "GM_unregisterMenuCommand" to 131072,
-            "GM_notification" to 262144, "GM.info" to 524288, "GM.deleteValue" to 1048576, "GM.getValue" to 2097152,
-            "GM.listValues" to 4194304, "GM.setValue" to 8388608, "GM.addStyle" to 16777216, "GM.addElement" to 33554432,
-            "GM.getResourceUrl" to 67108864, "GM.notification" to 134217728, "GM.openInTab" to 268435456,
-            "GM.registerMenuCommand" to 536870912, "GM.setClipboard" to 1073741824, "GM.xmlHttpRequest" to Int.MIN_VALUE,
+            "GM_setValue" to GmGrant.GM_SET_VALUE,
+            "GM_getValue" to GmGrant.GM_GET_VALUE,
+            "GM_listValues" to GmGrant.GM_LIST_VALUES,
+            "GM_deleteValue" to GmGrant.GM_DELETE_VALUE,
+            "GM_getResourceURL" to GmGrant.GM_GET_RESOURCE_URL,
+            "GM_getResourceText" to GmGrant.GM_GET_RESOURCE_TEXT,
+            "GM_addStyle" to GmGrant.GM_ADD_STYLE,
+            "GM_addElement" to GmGrant.GM_ADD_ELEMENT,
+            "GM_xmlhttpRequest" to GmGrant.GM_XHR,
+            "GM_log" to GmGrant.GM_LOG,
+            "GM_setClipboard" to GmGrant.GM_SET_CLIPBOARD,
+            "GM_download" to GmGrant.GM_DOWNLOAD,
+            "GM_info" to GmGrant.GM_INFO,
+            "GM_addValueChangeListener" to GmGrant.GM_ADD_VALUE_CHANGE_LISTENER,
+            "GM_removeValueChangeListener" to GmGrant.GM_REMOVE_VALUE_CHANGE_LISTENER,
+            "GM_openInTab" to GmGrant.GM_OPEN_IN_TAB,
+            "GM_registerMenuCommand" to GmGrant.GM_REGISTER_MENU_COMMAND,
+            "GM_unregisterMenuCommand" to GmGrant.GM_UNREGISTER_MENU_COMMAND,
+            "GM_notification" to GmGrant.GM_NOTIFICATION,
+            "GM.info" to GmGrant.GM_DOT_INFO,
+            "GM.deleteValue" to GmGrant.GM_DOT_DELETE_VALUE,
+            "GM.getValue" to GmGrant.GM_DOT_GET_VALUE,
+            "GM.listValues" to GmGrant.GM_DOT_LIST_VALUES,
+            "GM.setValue" to GmGrant.GM_DOT_SET_VALUE,
+            "GM.addStyle" to GmGrant.GM_DOT_ADD_STYLE,
+            "GM.addElement" to GmGrant.GM_DOT_ADD_ELEMENT,
+            "GM.getResourceUrl" to GmGrant.GM_DOT_GET_RESOURCE_URL,
+            "GM.notification" to GmGrant.GM_DOT_NOTIFICATION,
+            "GM.openInTab" to GmGrant.GM_DOT_OPEN_IN_TAB,
+            "GM.registerMenuCommand" to GmGrant.GM_DOT_REGISTER_MENU_COMMAND,
+            "GM.setClipboard" to GmGrant.GM_DOT_SET_CLIPBOARD,
+            "GM.xmlHttpRequest" to GmGrant.GM_DOT_XHR,
         )
     }
 }

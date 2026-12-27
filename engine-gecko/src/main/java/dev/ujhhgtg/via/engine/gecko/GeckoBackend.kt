@@ -12,13 +12,17 @@ import dev.ujhhgtg.via.engine.CookieAccess
 import dev.ujhhgtg.via.engine.EngineConfig
 import dev.ujhhgtg.via.engine.EnginePage
 import dev.ujhhgtg.via.engine.PageEvents
+import dev.ujhhgtg.via.engine.PagePreview
 import kotlinx.coroutines.suspendCancellableCoroutine
 import org.json.JSONObject
+import org.mozilla.geckoview.AllowOrDeny
 import org.mozilla.geckoview.ContentBlocking
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoRuntimeSettings
 import org.mozilla.geckoview.GeckoSession
+import org.mozilla.geckoview.GeckoView
+import org.mozilla.geckoview.OrientationController
 import org.mozilla.geckoview.StorageController
 import org.mozilla.geckoview.WebExtension
 import java.util.concurrent.atomic.AtomicInteger
@@ -52,6 +56,25 @@ object GeckoBackend : BrowserBackend {
     private var extension: WebExtension? = null
     private var backgroundReady = false
     private val extensionWaiters = mutableListOf<(WebExtension) -> Unit>()
+    private var orientationLockHandler: ((Int) -> Boolean)? = null
+    private var orientationUnlockHandler: (() -> Unit)? = null
+
+    private val orientationDelegate = object : OrientationController.OrientationDelegate {
+        override fun onOrientationLock(aOrientation: Int): GeckoResult<AllowOrDeny> {
+            val allowed = orientationLockHandler?.invoke(aOrientation) == true
+            return GeckoResult.fromValue(if (allowed) AllowOrDeny.ALLOW else AllowOrDeny.DENY)
+        }
+
+        override fun onOrientationUnlock() {
+            orientationUnlockHandler?.invoke()
+        }
+    }
+
+    override fun setOrientationHandler(onLock: ((Int) -> Boolean)?, onUnlock: (() -> Unit)?) {
+        orientationLockHandler = onLock
+        orientationUnlockHandler = onUnlock
+        runtime?.orientationController?.delegate = if (onLock != null || onUnlock != null) orientationDelegate else null
+    }
 
     override val engineMajorVersion: Int
         get() = Regex("Firefox/(\\d+)").find(GeckoSession.getDefaultUserAgent())?.groupValues?.get(1)?.toIntOrNull() ?: 0
@@ -68,6 +91,35 @@ object GeckoBackend : BrowserBackend {
 
     override fun createPage(context: Context, events: PageEvents): EnginePage = GeckoPage(context, runtime(context), events)
 
+    override fun createPreview(context: Context): PagePreview = object : PagePreview {
+        private val session = GeckoSession().apply {
+            progressDelegate = object : GeckoSession.ProgressDelegate {}
+            navigationDelegate = object : GeckoSession.NavigationDelegate {
+                override fun onLoadRequest(session: GeckoSession, request: GeckoSession.NavigationDelegate.LoadRequest) =
+                    result(AllowOrDeny.DENY)
+            }
+            open(runtime(context))
+        }
+
+        override val view = GeckoView(context).also {
+            it.setViewBackend(GeckoView.BACKEND_TEXTURE_VIEW)
+            it.setSession(session)
+        }
+
+        override fun load(url: String) {
+            val flags = GeckoSession.LOAD_FLAGS_BYPASS_CACHE or GeckoSession.LOAD_FLAGS_REPLACE_HISTORY or
+                GeckoSession.LOAD_FLAGS_BYPASS_LOAD_URI_DELEGATE
+            session.load(GeckoSession.Loader().uri(url).flags(flags))
+        }
+
+        override fun setActive(active: Boolean) = session.setActive(active)
+
+        override fun destroy() {
+            view.releaseSession()
+            session.close()
+        }
+    }
+
     /** The process runtime, created on first use. Main thread only. */
     internal fun runtime(context: Context): GeckoRuntime = runtime ?: GeckoRuntime.create(
         context.applicationContext,
@@ -79,6 +131,9 @@ object GeckoBackend : BrowserBackend {
             .build(),
     ).also { created ->
         runtime = created
+        if (orientationLockHandler != null || orientationUnlockHandler != null) {
+            created.orientationController.delegate = orientationDelegate
+        }
         GeckoExtensions.attach(created)
         created.webExtensionController.ensureBuiltIn(EXTENSION_URI, EXTENSION_ID).accept({ installed ->
             if (installed == null) return@accept

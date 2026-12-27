@@ -1,5 +1,6 @@
 package dev.ujhhgtg.via.extensions
 
+import dev.ujhhgtg.via.data.settings.BrowserMenuItem
 import dev.ujhhgtg.via.ui.BrowserMenu
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -38,8 +39,8 @@ class ExtensionHelpersTest {
     }
 
     @Test fun menuEntryExistsOnEveryEngine() {
-        assertTrue(BrowserMenu.EXTENSIONS in BrowserMenu.entries)
-        assertTrue(BrowserMenu.EXTENSIONS in BrowserMenu.defaults)
+        assertTrue(BrowserMenuItem.EXTENSIONS in BrowserMenu.entries)
+        assertTrue(BrowserMenuItem.EXTENSIONS in BrowserMenu.defaults)
     }
 
     /** Every extension string, including Firefox's permission wording, ships in English and both Chinese locales. */

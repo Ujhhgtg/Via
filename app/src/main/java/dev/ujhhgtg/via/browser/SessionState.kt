@@ -59,14 +59,42 @@ internal object SessionState {
           catch (error: BadParcelableException) { failed(error) }
     }
 
-    fun write(bundle: Bundle, path: File): Boolean = try {
-        FileOutputStream(path).use { stream ->
-            val parcel = Parcel.obtain()
-            try { parcel.writeBundle(bundle); stream.write(parcel.marshall()); stream.flush() }
-            finally { parcel.recycle() }
+    fun write(bundle: Bundle, path: File): Boolean {
+        val parcel = Parcel.obtain()
+        val data = try {
+            parcel.writeBundle(bundle)
+            parcel.marshall()
+        } finally {
+            parcel.recycle()
         }
-        true
-    } catch (error: IOException) { failed(error); false }
+        return writeBytesAtomic(data, path)
+    }
+
+    internal fun writeBytesAtomic(data: ByteArray, path: File): Boolean {
+        val parent = path.parentFile
+        if (parent != null && !parent.exists()) parent.mkdirs()
+        val temp = File(parent, "${path.name}.tmp")
+        return try {
+            FileOutputStream(temp).use { stream ->
+                stream.write(data)
+                stream.flush()
+            }
+            if (temp.renameTo(path)) {
+                true
+            } else {
+                path.delete()
+                if (temp.renameTo(path)) true
+                else {
+                    temp.delete()
+                    false
+                }
+            }
+        } catch (error: IOException) {
+            temp.delete()
+            failed(error)
+            false
+        }
+    }
 
     private fun failed(error: Exception): Nothing? {
         Log.w("ViaSessions", "Cannot read or write a tab state", error)
@@ -98,18 +126,24 @@ internal object SessionState {
     }
 }
 
-/** Page capture is performed on the UI thread; writeFiles may then run on the browser's IO worker. */
+/** Page capture is performed on the UI thread; writeFiles may then run on the dedicated session worker. */
 class PendingSessionSnapshot internal constructor(
     private val directory: File,
     private val entries: List<Entry>,
 ) {
-    internal class SavedRow(var value: SessionTab?)
-    internal data class Entry(val row: SessionTab, val state: Bundle, val saved: SavedRow)
+    internal class SavedRow(@Volatile var value: SessionTab?)
+    internal data class Entry(val row: SessionTab, val state: Bundle?, val saved: SavedRow)
 
     fun writeFiles(): List<SessionTab> = entries.map { (row, state, saved) ->
-        val target = File(directory, row.id)
-        val result = if (!state.isEmpty && SessionState.write(state, target)) row.copy(filePath = target.path)
+        val result = if (state == null) {
+            // Clean tab whose engine state file is already on disk: keep existing filePath,
+            // while updating metadata (url/title/flags/timestamp) in SQLite.
+            row.copy(filePath = saved.value?.filePath)
+        } else {
+            val target = File(directory, row.id)
+            if (!state.isEmpty && SessionState.write(state, target)) row.copy(filePath = target.path)
             else row.copy(filePath = saved.value?.filePath, lastVisitedAt = saved.value?.lastVisitedAt ?: 0L)
+        }
         // ua.C/c updates the file reference and timestamp only when the Parcel write succeeds.
         saved.value = result
         result

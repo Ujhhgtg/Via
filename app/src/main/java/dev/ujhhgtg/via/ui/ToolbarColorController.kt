@@ -4,11 +4,13 @@ import android.animation.ArgbEvaluator
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Color
-import android.os.Build
-import dev.ujhhgtg.via.R
-import dev.ujhhgtg.via.common.WindowInsetsHelper
+import androidx.compose.ui.graphics.toArgb
 import dev.ujhhgtg.via.data.BrowserPreferences
-import dev.ujhhgtg.via.settings.settingsColor
+import dev.ujhhgtg.via.data.settings.AppFlags
+import dev.ujhhgtg.via.home.HomeDesign
+import dev.ujhhgtg.via.ui.theme.DarkViaColors
+import dev.ujhhgtg.via.ui.theme.LightViaColors
+import dev.ujhhgtg.via.ui.theme.viaColors
 import java.lang.ref.WeakReference
 
 /** c8.s6.yb/Q7/C5: choose toolbar colors and animate only their background layers. */
@@ -54,7 +56,7 @@ internal class ToolbarColorController(
             }
             if (color != currentColor || !usesDefaultBackground) apply(color, shouldAnimate, true)
         } else {
-            val color = if (preferences.appFlags and 2 == 0 || isNight()) defaultColor() else pageColor
+            val color = if (preferences.appFlags and AppFlags.COLOR_TOOLBARS == 0 || isNight()) defaultColor() else pageColor
             if (color != currentColor || usesDefaultBackground) apply(color, shouldAnimate, false)
         }
     }
@@ -76,7 +78,6 @@ internal class ToolbarColorController(
     fun rebindControls() {
         val controls = controls(currentColor, usesDefaultBackground)
         onControlsChanged(controls)
-        applyWindowAppearance(controls.lightSystemBars, currentColor)
     }
 
     fun cancelAnimation() {
@@ -89,7 +90,6 @@ internal class ToolbarColorController(
         val hasImage = hasBackgroundImage()
         val controls = controls(color, defaultBackground)
         onControlsChanged(controls)
-        applyWindowAppearance(controls.lightSystemBars, color)
         val previous = currentColor
         currentColor = color
         usesDefaultBackground = defaultBackground
@@ -103,7 +103,7 @@ internal class ToolbarColorController(
                 onBackgroundFrame(BackgroundFrame(animation.animatedValue as Int, animation.animatedFraction != 1f))
             }
         }
-        transition.duration = context.resources.getInteger(R.integer.toolbar_color_animation_duration).toLong()
+        transition.duration = 240L
         // Q7 leaves the platform ValueAnimator interpolator unchanged.
         transition.start()
         animator = WeakReference(transition)
@@ -112,37 +112,26 @@ internal class ToolbarColorController(
     private fun controls(color: Int, defaultBackground: Boolean): Controls {
         val night = isNight()
         val design = preferences.backgroundInfo
-        val light = !night && if (color == 0 && design and 128 != 0) design and 256 != 0
-            else isLight(if (color == 0) configuredBackgroundColor() else color)
+        val light = !night && if (color == 0 && design and HomeDesign.BG_LIGHT_OVERRIDE != 0) {
+            design and HomeDesign.BG_LIGHT_VALUE != 0
+        } else isLight(if (color == 0) configuredBackgroundColor() else color)
         val textColor = when {
-            night -> context.getColor(R.color.via_primary_text_dark)
-            light -> context.getColor(R.color.via_primary_text_light)
+            night -> DarkViaColors.primaryText.toArgb()
+            light -> LightViaColors.primaryText.toArgb()
             else -> Color.WHITE
         }
         val iconColor = when {
-            night -> context.getColor(R.color.via_subtle_dark)
-            light -> context.getColor(R.color.via_subtle_light)
+            night -> DarkViaColors.subtle.toArgb()
+            light -> LightViaColors.subtle.toArgb()
             else -> Color.WHITE
         }
         val opacity = if (night && !defaultBackground) preferences.nightFilter.coerceIn(0, 255) else 0
         return Controls(iconColor, textColor, Color.argb(opacity, 0, 0, 0), light)
     }
 
-    @Suppress("DEPRECATION")
-    private fun applyWindowAppearance(light: Boolean, color: Int) {
-        if (!isAttached()) return
-        WindowInsetsHelper.applySystemBarIcons(context, light, light)
-    }
+    private fun defaultColor(): Int = viaColors(isNight()).background.toArgb()
 
-    private fun defaultColor(): Int = settingsColor(context, R.attr.viaBackgroundColor, 0)
-
-    /** w9.k.c0 also canonicalizes non-negative legacy values to the -1 default. */
-    private fun configuredBackgroundColor(): Int {
-        val color = preferences.urlBarColor
-        if (color < 0) return color
-        preferences.urlBarColor = -1
-        return -1
-    }
+    private fun configuredBackgroundColor(): Int = preferences.urlBarColor.takeIf { it < 0 } ?: -1
 
     companion object {
         /** g6.y.C ignores alpha and uses the original 192 luminance threshold. */

@@ -11,6 +11,10 @@ import dev.ujhhgtg.via.browser.script.ScriptBridge
 import dev.ujhhgtg.via.browser.script.ScriptManager
 import dev.ujhhgtg.via.data.BrowserPreferences
 import dev.ujhhgtg.via.data.SiteConfiguration
+import dev.ujhhgtg.via.data.settings.BuiltinUserAgent
+import dev.ujhhgtg.via.data.settings.SiteFlags
+import dev.ujhhgtg.via.data.settings.UserAgentId
+import dev.ujhhgtg.via.data.settings.WebFlags
 import dev.ujhhgtg.via.engine.EngineConfig
 import dev.ujhhgtg.via.engine.EnginePage
 import dev.ujhhgtg.via.engine.Engines
@@ -136,11 +140,11 @@ class PageController(
         // e8.i.L takes cookie acceptance from the global webflag mask; SiteConf only overrides
         // JavaScript, image loading, user agent, and text zoom in e8.i.M.
         page.configure(EngineConfig(
-            multipleWindows = flags and 4_194_304 != 0,
-            safeBrowsing = flags and 2_097_152 == 0,
-            acceptCookies = flags and 8_192 != 0,
-            thirdPartyCookies = flags and 16_384 != 0,
-            remoteDebugging = flags and 4_096 != 0,
+            multipleWindows = flags and WebFlags.MULTIPLE_WINDOWS != 0L,
+            safeBrowsing = flags and WebFlags.DISABLE_SAFE_BROWSING == 0L,
+            acceptCookies = flags and WebFlags.COOKIES != 0L,
+            thirdPartyCookies = flags and WebFlags.THIRD_PARTY_COOKIES != 0L,
+            remoteDebugging = flags and WebFlags.WEB_PAGE_DEBUG != 0L,
             darkening = pageDarkening(preferences.isNightMode),
         ))
         if (defaultUserAgent == null) defaultUserAgent = UserAgentPolicy.browserDefault(page.userAgent)
@@ -355,7 +359,7 @@ class PageController(
                 val domain = url.substringAfter("://").substringBefore('/').substringBefore(':')
                 val site = siteConfiguration(domain)
                 if (site != null && !site.isEmpty) {
-                    val customAgent = site.userAgentChoice != -1000 || !site.customUserAgent.isNullOrEmpty() || site.overrides(8)
+                    val customAgent = site.userAgentChoice != null || !site.customUserAgent.isNullOrEmpty() || site.overrides(SiteFlags.DESKTOP_MODE)
                     if (customAgent) {
                         val generation = navigationGeneration
                         page.view.postDelayed({
@@ -389,7 +393,7 @@ class PageController(
                 // without a site desktop override. Request filtering still follows
                 // the destination page, as p4.j's top-page URL does in the original.
                 if (sourceSite?.isEnabled == true && targetSite?.isEnabled != true &&
-                    (sourceSite.userAgentChoice != -1 || sourceSite.desktopMode(0))) {
+                    (sourceSite.userAgentChoice != UserAgentId.Builtin(BuiltinUserAgent.ANDROID_PHONE) || sourceSite.desktopMode(0))) {
                     settingsUrl = sourceUrl
                 }
             }
@@ -404,25 +408,30 @@ class PageController(
         val flags = preferences.webFlags
         fun siteFlag(bit: Int, global: Boolean): Boolean =
             if (site != null && site.enabledFlags and bit != 0) site.flags and bit != 0 else global
-        val choice = site?.userAgentChoice?.takeIf { it != -1000 } ?: preferences.userAgentChoice
+        val choice = site?.userAgentChoice ?: preferences.userAgentChoice
+        val uaReduction = flags and WebFlags.USER_AGENT_REDUCTION != 0L
         val globalAgent = UserAgentPolicy.resolve(preferences.userAgentChoice, preferences.userAgent,
-            defaultUserAgent, flags and 2048 != 0, preferences.duaChoice, preferences.duaString,
-            preferences.webFlags2 and 1 != 0)
+            defaultUserAgent, flags and WebFlags.DESKTOP_MODE != 0L, preferences.duaChoice, preferences.duaString,
+            uaReduction)
         page.apply(PageSettings(
-            javaScript = file || siteFlag(2, preferences.javascriptEnabled()),
-            images = file || siteFlag(4, globalImagesEnabled(flags)),
+            javaScript = file || siteFlag(SiteFlags.JAVASCRIPT, preferences.javascriptEnabled()),
+            images = file || siteFlag(SiteFlags.IMAGES, globalImagesEnabled(flags)),
             userAgent = if (site == null) globalAgent else UserAgentPolicy.resolve(
-                choice, if (choice > 0) userAgentForId(choice) else site.customUserAgent ?: globalAgent,
-                defaultUserAgent, siteFlag(8, flags and 2048 != 0),
-                preferences.duaChoice, preferences.duaString, preferences.webFlags2 and 1 != 0),
+                choice,
+                when (choice) {
+                    is UserAgentId.Custom -> userAgentForId(choice.dbId)
+                    else -> site.customUserAgent ?: globalAgent
+                },
+                defaultUserAgent, siteFlag(SiteFlags.DESKTOP_MODE, flags and WebFlags.DESKTOP_MODE != 0L),
+                preferences.duaChoice, preferences.duaString, uaReduction),
             textZoom = if (!Engines.backend.capabilities.perPageTextZoom) preferences.textSize
                 else if (file) 100 else site?.textZoomOverride?.takeIf { it > 0 } ?: preferences.textSize,
-            desktop = !file && siteFlag(8, flags and 2048 != 0),
+            desktop = !file && siteFlag(SiteFlags.DESKTOP_MODE, flags and WebFlags.DESKTOP_MODE != 0L),
         ))
     }
 
-    private fun globalImagesEnabled(flags: Int): Boolean {
-        if (flags and 32 == 0) return flags and 16 != 0
+    private fun globalImagesEnabled(flags: Long): Boolean {
+        if (flags and WebFlags.IMAGES_WIFI_ONLY == 0L) return flags and WebFlags.IMAGES != 0L
         // w9.p.H/x + s6.O5 classify by metering, not transport type. The
         // automatic mode permits images when offline or on an unmetered network.
         val connectivity = context.getSystemService(ConnectivityManager::class.java) ?: return true

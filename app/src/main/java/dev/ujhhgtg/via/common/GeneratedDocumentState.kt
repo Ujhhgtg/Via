@@ -25,7 +25,7 @@ object GeneratedDocumentState {
     /** w9.k.c3 reads datachecker2 when the resident preference object is initialized. */
     fun initialize(preferences: BrowserPreferences) {
         if (initialized) return
-        flags = preferences.dataChecker
+        flags = preferences.dataChecker or ABOUT
         initialized = true
     }
 

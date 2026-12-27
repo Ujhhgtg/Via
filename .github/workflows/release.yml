@@ -1,0 +1,115 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release version tag (e.g. v7.3.3-r8)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build & Publish Release
+    runs-on: ubuntu-latest
+    if: github.repository == 'Ujhhgtg/Via'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          fetch-depth: 0
+
+      - name: Resolve & verify release version
+        id: ver
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          if [[ "$TAG" != v* ]]; then
+            echo "::error::Release tag must start with 'v' (got '$TAG')"
+            exit 1
+          fi
+          version="${TAG#v}"
+          gradle_name=$(sed -n 's/^ *versionName = "\(.*\)"$/\1/p' app/build.gradle.kts)
+          gradle_code=$(sed -n 's/^ *versionCode = \(.*\)$/\1/p' app/build.gradle.kts)
+          echo "tag: $TAG; app/build.gradle.kts: versionName=$gradle_name versionCode=$gradle_code"
+          if [[ "$version" != "$gradle_name" ]]; then
+            echo "::error::Tag '$TAG' does not match app/build.gradle.kts versionName ('$gradle_name')"
+            exit 1
+          fi
+          if [[ "$version" =~ -(alpha|beta|rc|pre|dev)([0-9.-].*)?$ ]]; then
+            prerelease="true"
+          else
+            prerelease="false"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "current"
+
+      - name: Accept Android SDK licenses
+        # AGP then auto-installs the compileSdk platform (37) on first build.
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+
+      - name: Run unit tests (both engines)
+        run: gradle :app:testDebugUnitTest
+
+      - name: Decode release keystore
+        run: |
+          echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 -d > "$RUNNER_TEMP/via-keystore.jks"
+          test -s "$RUNNER_TEMP/via-keystore.jks" || {
+            echo "::error::ANDROID_KEYSTORE_BASE64 is missing or not valid base64"
+            exit 1
+          }
+
+      - name: Build release APKs (both engines)
+        env:
+          ANDROID_KEYSTORE_FILE: ${{ runner.temp }}/via-keystore.jks
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: gradle :app:assembleRelease
+
+      - name: Stage APKs & generate SHA256SUMS
+        run: |
+          mkdir -p dist
+          cp app/build/outputs/apk/webview/release/*.apk dist/
+          cp app/build/outputs/apk/gecko/release/*.apk dist/
+          (cd dist && sha256sum *.apk > SHA256SUMS && sha256sum -c SHA256SUMS)
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.ver.outputs.tag }}
+          IS_PRERELEASE: ${{ steps.ver.outputs.prerelease }}
+        run: |
+          # Immutable GitHub releases lock assets on publish; pass all assets in a single `gh release create`.
+          ARGS=(
+            "$TAG"
+            --title "$TAG"
+            --generate-notes
+            --verify-tag
+          )
+          if [ "$IS_PRERELEASE" = "true" ]; then
+            ARGS+=(--prerelease)
+          fi
+          gh release create "${ARGS[@]}" dist/*.apk dist/SHA256SUMS

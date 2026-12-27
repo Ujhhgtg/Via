@@ -9,6 +9,7 @@ import dev.ujhhgtg.via.common.GeneratedDocumentState
 import dev.ujhhgtg.via.data.BookmarkRepository
 import dev.ujhhgtg.via.data.BrowserDatabase
 import dev.ujhhgtg.via.data.BrowserPreferences
+import dev.ujhhgtg.via.data.settings.BookmarkOrder
 import dev.ujhhgtg.via.data.HistoryRepository
 import java.io.File
 import java.io.FileWriter
@@ -58,22 +59,18 @@ object InternalDocuments {
                             immutable = true
                         ))
                     }
-                    database.readableDatabase.query("bookmark_folders", arrayOf("_id", "title", "ordering"),
-                        "parent_folder_id = ?", arrayOf(resolvedFolder), null, null, null).use { cursor ->
-                        while (cursor.moveToNext()) add(BookmarkRow(normalizeTitle(cursor.getString(1)), cursor.getInt(2),
-                            bookmarkFolderUrl(cursor.getString(0)), true))
+                    repo.listFolders(resolvedFolder).forEach { folder ->
+                        add(BookmarkRow(normalizeTitle(folder.title), folder.ordering, bookmarkFolderUrl(folder.id), true))
                     }
-                    database.readableDatabase.query("bookmark_items", arrayOf("url", "title", "ordering"),
-                        "folder_id = ?", arrayOf(resolvedFolder), null, null, null).use { cursor ->
-                        while (cursor.moveToNext()) add(BookmarkRow(normalizeTitle(cursor.getString(1)), cursor.getInt(2),
-                            bookmarkTarget(cursor.getString(0)), false))
+                    repo.listItems(resolvedFolder).forEach { item ->
+                        add(BookmarkRow(normalizeTitle(item.title), item.ordering, bookmarkTarget(item.url), false))
                     }
                 }.sortedWith { first, second ->
                     when {
                         first.immutable != second.immutable -> if (first.immutable) -1 else 1
                         first.folder != second.folder -> if (first.folder) -1 else 1
-                        preferences.bookmarkOrder == 1 -> second.order - first.order
-                        preferences.bookmarkOrder == 2 -> compareTitles(first.title, second.title)
+                        preferences.bookmarkOrder == BookmarkOrder.NEWEST_FIRST -> second.order - first.order
+                        preferences.bookmarkOrder == BookmarkOrder.ALPHABETICAL -> compareTitles(first.title, second.title)
                         else -> first.order - second.order
                     }
                 }
@@ -119,7 +116,6 @@ object InternalDocuments {
     /** u9.d.a: CN locale and the APK's verified `viayoo` channel enable the original donation paragraph. */
     private fun about(context: Context, preferences: BrowserPreferences): String = buildString {
         val chinese = context.resources.configuration.locales[0].country == "CN"
-        val region = if (preferences.cloudServer == 1) "zh-cn" else "en"
         append(InternalDocumentHtml.head(context.getString(R.string.settings_about)))
         append(InternalDocumentHtml.style(InternalDocumentHtml.css(context, preferences, about = true)))
         append(InternalDocumentHtml.BODY)
@@ -129,9 +125,7 @@ object InternalDocuments {
         append("<p><a href=\"http://viayoo.com/\">").append(context.getString(R.string.official_website)).append("</a></p>")
         if (chinese) append("<p><a href=\"http://viayoo.com/contact/qqgroup/\">官方鹅群</a></p>")
         append("<p><a href=\"https://t.me/viatg\">Telegram</a></p><p><a href=\"https://github.com/tuyafeng/Via\">")
-        append(context.getString(R.string.help_us_translate)).append("</a></p><p><a href=\"https://viayoo.com/$region/docs/terms-of-use.html\">")
-        append(context.getString(R.string.terms_of_use)).append("</a></p><p><a href=\"https://viayoo.com/$region/docs/privacy-policy.html\">")
-        append(context.getString(R.string.privacy_policy)).append("</a></p>")
+        append(context.getString(R.string.help_us_translate)).append("</a></p>")
         if (chinese) {
             append("<h1>").append(context.getString(R.string.donate)).append("</h1><p>")
             append("我们利用有限的业余时间设计了 Via，虽然它并不那么美好，但正努力前行。\n如果你喜欢我们的作品，可以捐赠来支持我们。\n\n所有的捐赠都将用来：提升我们的环境配置以及积极性。\n\n支付宝: 2376688759@qq.com\nPayPal: wiar1824@gmail.com".replace("\n", "</p><p>"))

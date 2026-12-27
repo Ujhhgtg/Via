@@ -18,12 +18,25 @@ class BrowserFileProvider : ContentProvider() {
         val file = File(path).canonicalFile
         val context = requireNotNull(context)
         // Original res/xml/c.xml includes external-path for the legacy/user-chosen download directory.
-        val roots = listOfNotNull(context.filesDir, context.cacheDir, context.getExternalFilesDir(null), android.os.Environment.getExternalStorageDirectory()).map { it.canonicalFile.path + File.separator }
+        val roots = listOfNotNull(
+            context.filesDir,
+            context.cacheDir,
+            context.externalCacheDir,
+            context.getExternalFilesDir(null),
+            android.os.Environment.getExternalStorageDirectory(),
+        ).map { it.canonicalFile.path + File.separator }
         require(roots.any { file.path.startsWith(it) }) { "File outside browser storage" }
         return file
     }
     override fun getType(uri: Uri) = MimeTypeMap.getSingleton().getMimeTypeFromExtension(file(uri).extension.lowercase()) ?: "application/octet-stream"
-    override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor { require(mode == "r"); return ParcelFileDescriptor.open(file(uri), ParcelFileDescriptor.MODE_READ_ONLY) }
+    override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
+        val target = file(uri)
+        if (mode == "r") return ParcelFileDescriptor.open(target, ParcelFileDescriptor.MODE_READ_ONLY)
+        val uploadsRoot = File(requireNotNull(context).cacheDir, "uploads").canonicalFile.path + File.separator
+        require(target.path.startsWith(uploadsRoot)) { "Write access is only allowed for camera upload staging" }
+        target.parentFile?.mkdirs()
+        return ParcelFileDescriptor.open(target, ParcelFileDescriptor.parseMode(mode))
+    }
     override fun query(uri: Uri, projection: Array<out String>?, selection: String?, selectionArgs: Array<out String>?, sortOrder: String?): MatrixCursor {
         val file = file(uri); val columns = projection ?: arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)
         return MatrixCursor(columns).apply { addRow(columns.map { when (it) { OpenableColumns.DISPLAY_NAME -> file.name; OpenableColumns.SIZE -> file.length(); else -> null } }) }

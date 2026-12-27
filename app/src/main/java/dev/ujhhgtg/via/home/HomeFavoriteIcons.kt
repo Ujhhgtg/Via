@@ -11,6 +11,8 @@ import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.Rect
 import android.graphics.RectF
+import androidx.compose.ui.graphics.toArgb
+import dev.ujhhgtg.via.ui.theme.viaColors
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.createBitmap
 import dev.ujhhgtg.via.ui.dp
@@ -65,7 +67,7 @@ object HomeFavoriteIcons {
             setStroke(context.dp(1f), 0x40000000, context.dp(4f).toFloat(), context.dp(4f).toFloat())
         }
         val plus = ContextCompat.getDrawable(context, dev.ujhhgtg.via.R.drawable.plus)!!.mutate().apply {
-            setTint(dev.ujhhgtg.via.settings.settingsColor(context, dev.ujhhgtg.via.R.attr.viaDisabledTextColor, Color.GRAY))
+            setTint(context.viaColors().disabledText.toArgb())
         }
         return android.graphics.drawable.LayerDrawable(arrayOf(surface, plus)).apply {
             val inset = context.dp(12f); setLayerInset(1, inset, inset, inset, inset)

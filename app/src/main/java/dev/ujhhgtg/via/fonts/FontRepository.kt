@@ -3,6 +3,8 @@ package dev.ujhhgtg.via.fonts
 import android.content.ContentResolver
 import android.net.Uri
 import android.provider.OpenableColumns
+import dev.ujhhgtg.via.common.StagedDeletion
+import dev.ujhhgtg.via.common.StagedFileTrash
 import java.io.File
 import java.io.IOException
 
@@ -16,6 +18,7 @@ class FontRepository(private val directory: File) {
     data class ImportResult(val error: Int, val font: FontEntry? = null)
 
     fun list(): List<FontEntry> = buildList {
+        StagedFileTrash.pruneOrphanedTrash(listOf(directory))
         add(FontEntry(""))
         // s9.d.a deliberately uses case-sensitive suffixes; import accepts either case.
         val files = directory.listFiles { _, name -> EXTENSIONS.any { name.endsWith(".$it") } }.orEmpty()
@@ -24,6 +27,9 @@ class FontRepository(private val directory: File) {
     }
 
     fun delete(name: String): Boolean = name.isNotEmpty() && File(directory, name).let { it.exists() && it.delete() }
+
+    fun stageDelete(name: String): StagedDeletion =
+        if (name.isEmpty()) StagedDeletion(emptyList()) else StagedFileTrash.stageDelete(File(directory, name))
 
     fun rename(oldName: String, newName: String): FontEntry? {
         if (oldName.isEmpty() || newName.isEmpty() || oldName == newName) return null

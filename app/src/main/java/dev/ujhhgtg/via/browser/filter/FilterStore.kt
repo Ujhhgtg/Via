@@ -1,10 +1,16 @@
 package dev.ujhhgtg.via.browser.filter
 
 import android.content.Context
-import org.json.JSONObject
+import dev.ujhhgtg.via.common.StagedFileTrash
+import dev.ujhhgtg.via.data.BrowserPreferences
+import dev.ujhhgtg.via.data.db.FilterSubscriptionEntity
+import dev.ujhhgtg.via.data.db.ViaDatabase
 import java.io.File
 
-/** Filesystem store matching Via's custom.txt/subscribed.txt and subscription JSON records. */
+/**
+ * Filter storage: custom/downloaded filter rule text files live on disk under `filters/`,
+ * while subscription metadata is persisted in the unified Room [ViaDatabase].
+ */
 class FilterStore(private val context: Context) {
     data class Subscription(
         val url: String,
@@ -14,39 +20,15 @@ class FilterStore(private val context: Context) {
         val filePath: String? = null,
         val enabled: Boolean = false,
         val size: Int = 0,
-    ) {
-        fun toJson(): String = JSONObject().apply {
-            put("title", title)
-            put("url", url)
-            put("homepage", homepage)
-            put("license", license)
-            put("filePath", filePath)
-            if (filePath != null) { put("enabled", enabled); put("size", size) }
-        }.toString()
+    )
 
-        companion object {
-            fun fromJson(raw: String): Subscription? = runCatching {
-                val json = JSONObject(raw)
-                val url = json.optString("url").trim().takeIf { it.isNotEmpty() } ?: return null
-                val path = json.optString("filePath").ifBlank { null }
-                Subscription(url, json.optString("title").ifBlank { null }, json.optString("homepage").ifBlank { null }, json.optString("license").ifBlank { null }, path,
-                    path != null && json.optBoolean("enabled", false), if (path != null) json.optInt("size", 0) else 0)
-            }.getOrNull()
-        }
-    }
+    private val room = ViaDatabase.get(context.applicationContext)
+    private val dao = room.filterSubscriptionDao()
+    private val preferences = BrowserPreferences(context.applicationContext)
 
-    // z8.c1.x/w: use external app storage with an internal fallback.
-    val root = (context.getExternalFilesDir("filters") ?: File(context.filesDir, "filters")).apply { mkdirs() }
-    init {
-        val old = File(context.filesDir, "filters")
-        val imported = File(root, ".legacy-imported")
-        if (old != root && old.isDirectory && !imported.exists()) {
-            old.copyRecursively(root, overwrite = false, onError = { _, _ -> OnErrorAction.SKIP })
-            imported.writeText("1")
-        }
-    }
+    val root: File = (context.getExternalFilesDir("filters") ?: File(context.filesDir, "filters")).apply { mkdirs() }
     val customFile: File = File(root, "custom.txt")
-    val subscribedFile: File = File(root, "subscribed.txt")
+    val hasSavedSubscriptions: Boolean get() = preferences.filterSubscriptionsInitialized
 
     fun readLists(includeBuiltIn: Boolean): List<String> = buildList {
         add(readCustom())
@@ -61,27 +43,66 @@ class FilterStore(private val context: Context) {
     fun appendCustom(raw: String): Boolean = FilterRuntime.addCustom(this, raw)
     fun removeCustom(raw: String): Boolean = FilterRuntime.removeCustom(this, raw)
 
-    fun readSubscriptions(): List<Subscription> = if (subscribedFile.exists()) subscribedFile.readLines().mapNotNull(Subscription::fromJson) else emptyList()
+    fun readSubscriptions(): List<Subscription> {
+        StagedFileTrash.pruneOrphanedTrash(listOf(root))
+        return dao.listAll().map { e ->
+            Subscription(
+                url = e.url,
+                title = e.title,
+                homepage = e.homepage,
+                license = e.license,
+                filePath = e.filePath,
+                enabled = e.filePath != null && e.enabled,
+                size = if (e.filePath != null) e.size else 0,
+            )
+        }
+    }
+
     fun defaultSubscriptions(): List<Subscription> {
-        // z8.t1.b/n/i normalizes the obsolete Java language codes before b5.d.b.
         val language = context.resources.configuration.locales[0].language.let {
             when (it) { "in" -> "id"; "iw" -> "he"; "ji" -> "yi"; "jw" -> "jv"; "tl" -> "fil"; else -> it }
         }
         return FilterSubscriptionCatalog.create(root, language)
     }
-    fun writeSubscriptions(values: Collection<Subscription>) = atomicWrite(subscribedFile, values.joinToString("\n") { it.toJson() } + if (values.isEmpty()) "" else "\n")
+
+    fun writeSubscriptions(values: Collection<Subscription>) {
+        room.runInTransaction {
+            dao.deleteAll()
+            if (values.isNotEmpty()) {
+                dao.upsertAll(
+                    values.mapIndexed { idx, s ->
+                        FilterSubscriptionEntity(
+                            url = s.url,
+                            title = s.title,
+                            homepage = s.homepage,
+                            license = s.license,
+                            filePath = s.filePath,
+                            enabled = s.filePath != null && s.enabled,
+                            size = if (s.filePath != null) s.size else 0,
+                            ordering = idx,
+                        )
+                    },
+                )
+            }
+        }
+        preferences.filterSubscriptionsInitialized = true
+    }
+
     fun upsertSubscription(value: Subscription) {
         val values = readSubscriptions().toMutableList()
         val index = values.indexOfFirst { it.url == value.url }
         if (index < 0) values += value else values[index] = value
         writeSubscriptions(values)
     }
+
     private fun atomicWrite(file: File, text: String) {
         val temp = File(file.parentFile, ".${file.name}.tmp")
         temp.writeText(text)
-        if (!temp.renameTo(file)) { file.writeText(text); temp.delete() }
-        FilterRuntime.listsChanged(context)
+        if (!temp.renameTo(file)) {
+            file.writeText(text)
+            temp.delete()
+        }
     }
 
-    private fun File.readTextOrNull(): String = if (exists()) runCatching { readText() }.getOrDefault("") else ""
+    private fun File.readTextOrNull(): String = if (isFile) runCatching { readText() }.getOrDefault("") else ""
 }

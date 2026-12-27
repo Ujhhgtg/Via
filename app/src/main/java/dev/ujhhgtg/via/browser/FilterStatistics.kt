@@ -18,7 +18,7 @@ internal class FilterStatistics(private val preferences: BrowserPreferences) {
         if (blockedRequests <= 0) return
         // w9.k.B2/w2 perform separate preference writes, then ua.c2 clears both counters.
         preferences.adBlockedTimes += blockedRequests
-        preferences.putLong("savedata", preferences.getLong("savedata") + savedKiB.toLong())
+        preferences.savedDataKiB += savedKiB.toLong()
         blockedRequests = 0
         savedKiB = 0
     }

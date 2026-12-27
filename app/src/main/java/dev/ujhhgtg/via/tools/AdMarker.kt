@@ -5,9 +5,9 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.os.SystemClock
-import dev.ujhhgtg.via.engine.EnginePage
 import dev.ujhhgtg.via.R
 import dev.ujhhgtg.via.browser.filter.FilterStore
+import dev.ujhhgtg.via.engine.EnginePage
 import dev.ujhhgtg.via.ui.ViaToast
 import dev.ujhhgtg.via.ui.dialog.ViaDialog
 import org.json.JSONObject
@@ -19,12 +19,12 @@ class AdMarker(private val activity: Activity, private val onRulesChanged: () ->
     private class Session(view: EnginePage, val secret: String) { val webView = WeakReference(view) }
     private val sessions = WeakHashMap<EnginePage, Session>()
     private var active: Session? = null
-    private var panel = WeakReference<AdMarkerFragment>(null)
     private var selection = ""
     private var lastStart = 0L
     val isActive get() = active != null
     var presentPanel: (() -> Unit)? = null
     var dismissPanel: (() -> Unit)? = null
+    var onSelectionChanged: ((String) -> Unit)? = null
     private val script by lazy { activity.assets.open("tools/ad-marker.js").bufferedReader().use { it.readText() } }
 
     fun attach(view: EnginePage, secret: String) { if (sessions[view]?.secret != secret) sessions[view] = Session(view, secret) }
@@ -34,8 +34,10 @@ class AdMarker(private val activity: Activity, private val onRulesChanged: () ->
         if (action != 102 && action != 103) return false
         view.view.post {
             if (active !== session) return@post
-            if (action == 102) { selection = message.optString("filter"); panel.get()?.updateSelection(selection) }
-            else {
+            if (action == 102) {
+                selection = message.optString("filter")
+                onSelectionChanged?.invoke(selection)
+            } else {
                 val host = message.optString("host")
                 val filter = message.optString("filter")
                 if (host.isNotEmpty() && filter.isNotEmpty()) confirm(session, host, filter)
@@ -54,16 +56,14 @@ class AdMarker(private val activity: Activity, private val onRulesChanged: () ->
         val session = sessions[view] ?: return false
         if (active !== session) disableScript()
         active = session; selection = ""
+        onSelectionChanged?.invoke("")
         view.evaluate(script.replace("\"__VIA_MARKER_SECRET__\"", JSONObject.quote(session.secret)), null)
         view.evaluate("try{window.__setMarkerEnabled(!0)}catch(a){}", null)
         presentPanel?.invoke()
         return true
     }
 
-    internal fun bindPanel(fragment: AdMarkerFragment) { panel = WeakReference(fragment); fragment.updateSelection(selection) }
-    internal fun panelDestroyed(fragment: AdMarkerFragment) {
-        if (panel.get() === fragment) { panel.clear(); disableScript() }
-    }
+    fun currentSelection(): String = selection
     fun expand() = evaluate("try{window.__markParent()}catch(a){}")
     fun shrink() = evaluate("try{window.__markChild()}catch(a){}")
     fun requestRule() = evaluate("try{window.__getMarkerFilter()}catch(r){}")
@@ -73,7 +73,12 @@ class AdMarker(private val activity: Activity, private val onRulesChanged: () ->
         ViaToast.show(activity, R.string.toast_copy_text_successful)
     }
     private fun evaluate(script: String) { active?.webView?.get()?.evaluate(script, null) }
-    private fun disableScript() { evaluate("try{window.__setMarkerEnabled(!1)}catch(a){}"); active = null; selection = "" }
+    private fun disableScript() {
+        evaluate("try{window.__setMarkerEnabled(!1)}catch(a){}")
+        active = null
+        selection = ""
+        onSelectionChanged?.invoke("")
+    }
     fun onPageStarted(view: EnginePage) { if (active?.webView?.get() === view) close() }
     fun onBackPressed(): Boolean = if (active == null) false else { close(); true }
     fun close() { if (active == null) return; disableScript(); dismissPanel?.invoke() }

@@ -69,6 +69,28 @@ internal class GeckoPage(
     override val userAgent: String get() = session.settings.userAgentOverride ?: GeckoSession.getDefaultUserAgent()
     override val javaScriptEnabled: Boolean get() = session.settings.allowJavascript
     override val preloadsDocumentScripts = true
+    override val supportsCompositorToolbarClipping = true
+
+    private var lastDynamicToolbarMaxHeight = 0
+    private var lastVerticalClipping = 0
+
+    override fun setDynamicToolbarMaxHeight(maxHeight: Int) {
+        val clamped = if (view.height > 0) {
+            maxHeight.coerceIn(0, (view.height - 1).coerceAtLeast(0))
+        } else {
+            maxHeight.coerceAtLeast(0)
+        }
+        if (clamped == lastDynamicToolbarMaxHeight) return
+        lastDynamicToolbarMaxHeight = clamped
+        lastVerticalClipping = 0
+        view.setDynamicToolbarMaxHeight(clamped)
+    }
+
+    override fun setVerticalClipping(clippingHeight: Int) {
+        if (clippingHeight == lastVerticalClipping) return
+        lastVerticalClipping = clippingHeight
+        view.setVerticalClipping(clippingHeight)
+    }
     override var canGoBack = false; private set
     override var canGoForward = false; private set
     override var scrollX = 0; private set

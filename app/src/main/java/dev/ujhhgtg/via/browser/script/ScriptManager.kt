@@ -25,6 +25,8 @@ class ScriptManager(
         script?.let { store.clearValues(it.scriptId) }
         return true
     }
+    fun removeWithBackup(id: Int): DeletedScript? = store.removeWithBackup(id)
+    fun restore(deleted: DeletedScript): Boolean = store.restore(deleted)
     fun all(): List<UserScript> = store.list()
     fun findByScriptId(id: String): UserScript? = store.findByScriptId(id)
     fun getValue(id: String, name: String): String? = store.getValue(id, name)
@@ -64,10 +66,10 @@ class ScriptManager(
     suspend fun updateDue(preferences: BrowserPreferences, now: Long = System.currentTimeMillis()): Int {
         val interval = preferences.scriptUpdateInterval
         val before = now - interval
-        if (interval < 3_600_000L || preferences.getLong("updated_scripts", 0L) >= before) return 0
+        if (interval < 3_600_000L || preferences.scriptsLastUpdated >= before) return 0
         val eligible = all().filter { it.enabled && !it.downloadUrl.isNullOrEmpty() && it.lastUpdatedAt < before }
         val updated = eligible.count { updateFromNetwork(it.id) != null }
-        preferences.putLong("updated_scripts", System.currentTimeMillis())
+        preferences.scriptsLastUpdated = System.currentTimeMillis()
         return updated
     }
 

@@ -85,7 +85,8 @@ internal class GeckoPrompts(private val page: GeckoPage, private val events: Pag
         val result = GeckoResult<PromptResponse>()
         val multiple = prompt.type == PromptDelegate.FilePrompt.Type.MULTIPLE
         val types = prompt.mimeTypes?.filter(String::isNotEmpty).orEmpty()
-        val request = object : FileChooserRequest(types, prompt.title) {
+        val capture = prompt.capture != PromptDelegate.FilePrompt.Capture.NONE
+        val request = object : FileChooserRequest(types, prompt.title, capture) {
             private var done = false
             override fun createIntent(): Intent = Intent(Intent.ACTION_GET_CONTENT).apply {
                 addCategory(Intent.CATEGORY_OPENABLE)

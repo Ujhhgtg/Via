@@ -3,17 +3,25 @@ package dev.ujhhgtg.via.ui
 import android.content.Context
 import android.content.res.Configuration
 import android.os.Bundle
-import androidx.fragment.app.FragmentActivity
+import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.Lifecycle
 import dev.ujhhgtg.via.common.LocalNetworkAccess
 import dev.ujhhgtg.via.R
 import dev.ujhhgtg.via.data.BrowserPreferences
-import dev.ujhhgtg.via.settings.SettingsPageFragment
+import dev.ujhhgtg.via.ui.components.ViaDialogHostState
+import dev.ujhhgtg.via.ui.components.ViaToastState
+
+/** Implemented by host Activities ([dev.ujhhgtg.via.Shell]) owning Compose dialog and toast state. */
+interface ViaUiHost {
+    val dialogHost: ViaDialogHostState
+    val toastHost: ViaToastState
+}
 
 /** Shell applies a theme without replacing its browser, retaining the original nightmode2 states. */
-open class ViaActivity : FragmentActivity() {
-    private var displayedNight = false
+open class ViaActivity : ComponentActivity() {
+    var displayedNight = false
+        private set
     private var displayedLanguage: String? = null
     private var localNetworkPermissionResult: ((Boolean) -> Unit)? = null
     var localNetworkPermissionDeclined = false
@@ -60,9 +68,7 @@ open class ViaActivity : FragmentActivity() {
         setTheme(if (night) R.style.Theme_Via_Dark else R.style.Theme_Via)
     }
 
-    protected open fun onNightThemeChanged(night: Boolean) {
-        supportFragmentManager.fragments.filterIsInstance<SettingsPageFragment>().forEach { it.refreshForTheme() }
-    }
+    protected open fun onNightThemeChanged(night: Boolean) = Unit
 
     /** mark.via.Shell.onConfigurationChanged + o8.a.b0: rebind settings after a system theme change. */
     override fun onConfigurationChanged(newConfig: Configuration) {

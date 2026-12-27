@@ -1,44 +1,50 @@
 package dev.ujhhgtg.via.search
 
+import dev.ujhhgtg.via.data.settings.BuiltinSearchProvider
+import dev.ujhhgtg.via.data.settings.SearchProviderId
 import java.util.Locale
 
-/** z9.a..n with the supplied viayoo APK's local r9.k.t(null) defaults, without remote configuration. Distribution channel ids (from / s / referrer_s) are deliberately not injected. */
+/** Built-in search engine URL templates, locale ordering, and default shortcuts. */
 object BuiltinSearchProviders {
-    // z8.c0.i() is false in this APK; z8.v2.a selects r9.k's local ds_g="bd" in every region.
-    const val DEFAULT_ID = -2
+    val DEFAULT: SearchProviderId = SearchProviderId.DEFAULT
 
-    fun template(id: Int, desktop: Boolean): String? = when (id) {
-        -1 -> "https://www.google.com/search?q="
-        -2 -> if (desktop) "https://www.baidu.com/s?ie=utf-8&word="
-            else "https://m.baidu.com/s?word="
-        -3 -> "https://www.bing.com/search?q="
-        -7 -> if (desktop) "https://yandex.com/search/?text=" else "https://yandex.com/search/touch/?text="
-        -8 -> "https://search.yahoo.com/search?p="
-        -9 -> "https://startpage.com/do/search?query="
-        -10 -> "https://duckduckgo.com/?q="
-        else -> null
+    fun template(provider: BuiltinSearchProvider, desktop: Boolean): String = when (provider) {
+        BuiltinSearchProvider.GOOGLE -> "https://www.google.com/search?q="
+        BuiltinSearchProvider.BAIDU -> if (desktop) "https://www.baidu.com/s?ie=utf-8&word=" else "https://m.baidu.com/s?word="
+        BuiltinSearchProvider.BING -> "https://www.bing.com/search?q="
+        BuiltinSearchProvider.YANDEX -> if (desktop) "https://yandex.com/search/?text=" else "https://yandex.com/search/touch/?text="
+        BuiltinSearchProvider.YAHOO -> "https://search.yahoo.com/search?p="
+        BuiltinSearchProvider.STARTPAGE -> "https://startpage.com/do/search?query="
+        BuiltinSearchProvider.DUCKDUCKGO -> "https://duckduckgo.com/?q="
     }
 
-    /** z8.v2.c retains a custom template; an empty unknown/custom provider falls back to v2.a. */
-    fun resolveTemplate(id: Int, desktop: Boolean, custom: String?): String =
-        template(id, desktop) ?: custom?.takeIf(String::isNotEmpty) ?: requireNotNull(template(DEFAULT_ID, desktop))
+    /** Retains a custom template; an empty unknown/custom provider falls back to [DEFAULT]. */
+    fun resolveTemplate(id: SearchProviderId, desktop: Boolean, custom: String?): String = when (id) {
+        is SearchProviderId.Builtin -> template(id.provider, desktop)
+        is SearchProviderId.Custom, SearchProviderId.InlineCustom ->
+            custom?.takeIf(String::isNotEmpty) ?: template(BuiltinSearchProvider.BAIDU, desktop)
+    }
 
-    /** z8.v2.b uses the process locale, not the selected UI language or the provider's default ID. */
-    fun ids(locale: Locale = Locale.getDefault()): List<Int> = buildList {
+    /** Uses the process locale, not the selected UI language or the provider's default ID. */
+    fun ids(locale: Locale = Locale.getDefault()): List<BuiltinSearchProvider> = buildList {
         val china = locale.country.equals("CN", true)
-        if (china) add(-2)
-        add(-1)
-        if (locale.language.equals("ru", true)) add(-7)
-        if (!china) add(-2)
-        add(-3)
-        // Metaso, Sogou, Toutiao, Shenma and 360 are intentionally dropped, not just hidden.
-        if (!china) addAll(listOf(-8, -9))
-        add(-10)
+        if (china) add(BuiltinSearchProvider.BAIDU)
+        add(BuiltinSearchProvider.GOOGLE)
+        if (locale.language.equals("ru", true)) add(BuiltinSearchProvider.YANDEX)
+        if (!china) add(BuiltinSearchProvider.BAIDU)
+        add(BuiltinSearchProvider.BING)
+        if (!china) addAll(listOf(BuiltinSearchProvider.YAHOO, BuiltinSearchProvider.STARTPAGE))
+        add(BuiltinSearchProvider.DUCKDUCKGO)
     }
 
-    /** tb.c.a; user-defined searchshortcuts values are overlaid by SearchProviders. */
-    fun shortcuts(): LinkedHashMap<Int, String> = linkedMapOf(
-        -1 to "gg", -3 to "bn", -2 to "bd", -10 to "dd",
-        -9 to "sp", -8 to "yh", -7 to "yd",
+    /** Default search engine shortcuts; user-defined searchShortcuts are overlaid by [SearchProviders]. */
+    fun shortcuts(): LinkedHashMap<SearchProviderId, String> = linkedMapOf(
+        SearchProviderId.Builtin(BuiltinSearchProvider.GOOGLE) to "gg",
+        SearchProviderId.Builtin(BuiltinSearchProvider.BING) to "bn",
+        SearchProviderId.Builtin(BuiltinSearchProvider.BAIDU) to "bd",
+        SearchProviderId.Builtin(BuiltinSearchProvider.DUCKDUCKGO) to "dd",
+        SearchProviderId.Builtin(BuiltinSearchProvider.STARTPAGE) to "sp",
+        SearchProviderId.Builtin(BuiltinSearchProvider.YAHOO) to "yh",
+        SearchProviderId.Builtin(BuiltinSearchProvider.YANDEX) to "yd",
     )
 }

@@ -2,6 +2,7 @@ package dev.ujhhgtg.via.browser
 
 import dev.ujhhgtg.via.data.BrowserPreferences
 import dev.ujhhgtg.via.data.SiteConfiguration
+import dev.ujhhgtg.via.data.settings.WebFlags
 
 /** c8.ua.W1 and w9.p.s/V: privacy is the global setting with an enabled per-site override. */
 class BrowserPrivacyPolicy(
@@ -9,8 +10,10 @@ class BrowserPrivacyPolicy(
     private val siteConfiguration: (String) -> SiteConfiguration?,
 ) {
     var enabled: Boolean
-        get() = preferences.webFlags and 64 != 0
-        set(value) { preferences.webFlags = if (value) preferences.webFlags or 64 else preferences.webFlags and 64.inv() }
+        get() = preferences.webFlags and WebFlags.INCOGNITO != 0L
+        set(value) {
+            preferences.webFlags = if (value) preferences.webFlags or WebFlags.INCOGNITO else preferences.webFlags and WebFlags.INCOGNITO.inv()
+        }
 
     fun isIncognito(url: String?): Boolean {
         val site = UrlResolver.siteKey(url)?.let(siteConfiguration)?.takeIf { it.isEnabled }

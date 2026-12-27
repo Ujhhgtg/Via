@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <!-- x7.n.j / dimen a8, resolved to integer pixels by n0.d. -->
-    <dimen name="toolbar_preview_address_text_size">16sp</dimen>
-</resources>

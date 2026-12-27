@@ -1,14 +1,15 @@
 package dev.ujhhgtg.via.browser
 
+import dev.ujhhgtg.via.data.settings.WebFlags
 import java.util.Locale
 
 /** Explicit navigation headers from t4.b.loadUrl and setAcceptLanguageLocales. */
 object RequestHeaderPolicy {
-    fun headers(url: String, webFlags: Int, referer: String? = null, languages: String? = null): Map<String, String> =
+    fun headers(url: String, webFlags: Long, referer: String? = null, languages: String? = null): Map<String, String> =
         linkedMapOf<String, String>().apply {
-            if (webFlags and 128 != 0) put("DNT", "1")
-            if (webFlags and 256 != 0) put("Save-Data", "on")
-            if (webFlags and 65536 != 0) put("Sec-GPC", "1")
+            if (webFlags and WebFlags.DO_NOT_TRACK != 0L) put("DNT", "1")
+            if (webFlags and WebFlags.SAVE_DATA != 0L) put("Save-Data", "on")
+            if (webFlags and WebFlags.DO_NOT_SELL_OR_SHARE != 0L) put("Sec-GPC", "1")
             if (referer != null && (referer.startsWith("http://", true) || referer.startsWith("https://", true)) &&
                 !url.contains(".aliyundrive.net/")) put("Referer", referer)
             acceptLanguage(languages)?.let { put("Accept-Language", it) }

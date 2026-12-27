@@ -23,14 +23,15 @@ internal object DownloadStreamRegistry {
     /** How a staged body ended: true when saved, false when it failed, null when it was discarded. */
     fun interface Outcome { fun done(saved: Boolean?, bytes: Long) }
 
-    internal class Entry(val file: File, val input: InputStream, val ready: CompletableDeferred<Result<Unit>>,
+    internal class Entry(val file: File, val input: InputStream?, val ready: CompletableDeferred<Result<Unit>>,
         private val outcome: Outcome?) {
         @Volatile var closed = false
         @Volatile var downloaded = 0L
         val paused = MutableStateFlow(false)
         private val reported = java.util.concurrent.atomic.AtomicBoolean(false)
         suspend fun spool() {
-            input.use { source -> file.outputStream().use { target ->
+            val stream = input ?: return
+            stream.use { source -> file.outputStream().use { target ->
                 val buffer = ByteArray(64 * 1024)
                 while (true) {
                     paused.first { !it }
@@ -47,7 +48,7 @@ internal object DownloadStreamRegistry {
             closed = true
             paused.value = false
             finish(null, 0)
-            runCatching { input.close() }
+            runCatching { input?.close() }
             file.delete()
         }
     }
@@ -82,6 +83,17 @@ internal object DownloadStreamRegistry {
                 entries.remove(id, entry)
             }
         }
+        return id
+    }
+
+    /** Registers an already-staged cache file (e.g. a completed chunked Blob transfer); [close] deletes it. */
+    fun registerFile(file: File, outcome: Outcome? = null): String {
+        val ready = CompletableDeferred(Result.success(Unit))
+        val id = UUID.randomUUID().toString()
+        val entry = Entry(file, input = null, ready = ready, outcome = outcome).apply {
+            downloaded = file.length()
+        }
+        entries[id] = entry
         return id
     }
 

@@ -29,8 +29,7 @@ internal object InternalDocumentHtml {
     fun css(context: Context, preferences: BrowserPreferences, about: Boolean = false): String {
         val dark = preferences.isNightMode
         val rtl = context.resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
-        val lightBackground = if (preferences.backgroundInfo and 128 != 0) preferences.backgroundInfo and 256 != 0
-            else HomeDesign.isLight(preferences.urlBarColor)
+        val lightBackground = HomeDesign.isLightBackground(preferences.backgroundInfo, preferences.urlBarColor)
         val lightText = dark || !lightBackground
         val ink = if (lightText) "#fafafa" else "#1b1b1b"
         val secondary = if (lightText) "#d5d5d5" else "#2b2b2b"

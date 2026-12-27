@@ -6,6 +6,8 @@ import dev.ujhhgtg.via.browser.script.ScriptManager
 import dev.ujhhgtg.via.browser.script.ScriptRunAt
 import dev.ujhhgtg.via.data.BrowserPreferences
 import dev.ujhhgtg.via.data.SiteConfiguration
+import dev.ujhhgtg.via.data.settings.SitePermissionMode
+import dev.ujhhgtg.via.data.settings.WebFlags
 import dev.ujhhgtg.via.engine.EnginePage
 
 /**
@@ -57,26 +59,26 @@ internal class DocumentInjection(
             val site = siteConfiguration(DocumentPolicy.authority(url))?.takeIf { it.isEnabled }
             val flags = preferences.webFlags
             val source = StringBuilder()
-            val blocking = site?.adBlocking(flags) ?: (flags and 1 != 0)
+            val blocking = site?.adBlocking(flags) ?: (flags and WebFlags.AD_BLOCKING != 0L)
             if (blocking && UrlResolver.isHttpUrl(url)) {
                 if (!inlineResources) source.append(documentScripts.blockerLink(host))
                 val css = documentScripts.blockerStyle(filterEngine?.cosmeticCss(url))
                 if (css.isNotEmpty()) add(css)
             }
-            val desktop = site?.desktopMode(flags) ?: (flags and 2048 != 0)
+            val desktop = site?.desktopMode(flags) ?: (flags and WebFlags.DESKTOP_MODE != 0L)
             if (host != "music.163.com" && host != "taobao.com" && desktop) source.append(documentScripts.desktopViewport())
-            else if (flags and 524288 != 0) source.append(documentScripts.source("viewport-unlock"))
-            val clipboard = site?.clipboardMode?.takeIf { it != 0 } ?: when {
-                flags and 262144 != 0 -> 3
-                flags and 131072 != 0 -> 2
-                else -> 1
+            else if (flags and WebFlags.FORCE_ZOOM != 0L) source.append(documentScripts.source("viewport-unlock"))
+            val clipboard = site?.clipboardMode?.takeIf { it != SitePermissionMode.DEFAULT } ?: when {
+                flags and WebFlags.CLIPBOARD_ASK != 0L -> SitePermissionMode.ASK
+                flags and WebFlags.CLIPBOARD_BLOCK != 0L -> SitePermissionMode.BLOCK
+                else -> SitePermissionMode.ALLOW
             }
             source.append(documentScripts.clipboard(clipboard))
             source.append(documentScripts.downloadLinks(secret))
             source.append(documentScripts.source("blob-cache"))
             source.append(documentScripts.source("print"))
             source.append(documentScripts.source("notification"))
-            if (flags and 1073741824 == 0) source.append(documentScripts.source("vibration"))
+            if (flags and WebFlags.VIBRATE == 0L) source.append(documentScripts.source("vibration"))
             val font = preferences.uiFont
             if (font.isNotEmpty()) {
                 if (inlineResources) {

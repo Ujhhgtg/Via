@@ -18,47 +18,77 @@ import dev.ujhhgtg.via.ui.ViaToast
 import dev.ujhhgtg.via.ui.dialog.ViaDialog
 import java.util.Locale
 
+/** Extra long-press actions belonging to log.html and res.html. */
+enum class ResourceDocumentAction {
+    PLAY_WITH,
+    DOWNLOAD,
+    DELETE_ALL,
+    BLOCK_DOMAIN,
+    UNBLOCK_DOMAIN,
+    BLOCK_URL,
+    UNBLOCK_URL,
+}
+
 /** c8.s6.o9/Z5: the extra long-press actions belonging to log.html and res.html. */
 class ResourceDocumentActions(private val activity: Activity, private val preferences: BrowserPreferences = BrowserPreferences(activity)) {
     private val store = FilterStore(activity)
 
     /** The caller appends these after Open in background / Open in new tab, before Copy / Share. */
-    fun rows(url: String, mediaOnly: Boolean, filteringEnabled: Boolean, matchingRuleBlocks: Boolean): List<Pair<Int, String>> = buildList {
+    fun rows(url: String, mediaOnly: Boolean, filteringEnabled: Boolean, matchingRuleBlocks: Boolean): List<Pair<ResourceDocumentAction, String>> = buildList {
         if (!mediaOnly && filteringEnabled) {
             val custom = store.readCustom().lineSequence().map(String::trim).toSet()
             val domain = domainRule(url) in custom
             val link = linkRule(url) in custom
             // ua.T1 is !u4.a.r: subscription-only blocks have no custom-rule removal affordance.
             if (domain || link || !matchingRuleBlocks) {
-                add((if (domain) 25 else 24) to activity.getString(if (domain) R.string.action_unblock_domain else R.string.action_block_domain))
-                add((if (link) 27 else 26) to activity.getString(if (link) R.string.action_unblock_url else R.string.action_block_url))
+                add((if (domain) ResourceDocumentAction.UNBLOCK_DOMAIN else ResourceDocumentAction.BLOCK_DOMAIN) to
+                    activity.getString(if (domain) R.string.action_unblock_domain else R.string.action_block_domain))
+                add((if (link) ResourceDocumentAction.UNBLOCK_URL else ResourceDocumentAction.BLOCK_URL) to
+                    activity.getString(if (link) R.string.action_unblock_url else R.string.action_block_url))
             }
         }
-        if (mediaOnly) add(19 to activity.getString(R.string.action_play_with))
-        add(20 to activity.getString(R.string.menu_download))
-        add(21 to activity.getString(R.string.action_delete_all))
+        if (mediaOnly) add(ResourceDocumentAction.PLAY_WITH to activity.getString(R.string.action_play_with))
+        add(ResourceDocumentAction.DOWNLOAD to activity.getString(R.string.menu_download))
+        add(ResourceDocumentAction.DELETE_ALL to activity.getString(R.string.action_delete_all))
     }
 
     /** Callbacks retain the browser's original download engine and originating resource tab. */
-    fun perform(action: Int, url: String, title: String?, download: (String) -> Unit,
-        clearLog: () -> Unit, reloadFilters: () -> Unit): Boolean {
+    fun perform(
+        action: ResourceDocumentAction,
+        url: String,
+        title: String?,
+        download: (String) -> Unit,
+        clearLog: () -> Unit,
+        reloadFilters: () -> Unit,
+    ) {
         when (action) {
-            19 -> ExternalVideoPlayers.open(activity, url, title, preferences.videoPlayer)
-            20 -> download(url) // s6.Z5 supplies Content-Disposition: attachment, unknown size.
-            21 -> ViaDialog(activity).title(R.string.action_delete_all).message(R.string.dialog_sure)
+            ResourceDocumentAction.PLAY_WITH -> ExternalVideoPlayers.open(activity, url, title, preferences.videoPlayer)
+            ResourceDocumentAction.DOWNLOAD -> download(url) // s6.Z5 supplies Content-Disposition: attachment, unknown size.
+            ResourceDocumentAction.DELETE_ALL -> ViaDialog(activity).title(R.string.action_delete_all).message(R.string.dialog_sure)
                 .positive(android.R.string.ok) { _, _ -> clearLog() }.negative(android.R.string.cancel).show()
-            24, 25, 26, 27 -> {
-                val domainAction = action == 24 || action == 25
-                val remove = action == 25 || action == 27
+            ResourceDocumentAction.BLOCK_DOMAIN,
+            ResourceDocumentAction.UNBLOCK_DOMAIN,
+            ResourceDocumentAction.BLOCK_URL,
+            ResourceDocumentAction.UNBLOCK_URL -> {
+                val domainAction = action == ResourceDocumentAction.BLOCK_DOMAIN || action == ResourceDocumentAction.UNBLOCK_DOMAIN
+                val remove = action == ResourceDocumentAction.UNBLOCK_DOMAIN || action == ResourceDocumentAction.UNBLOCK_URL
                 val raw = if (domainAction) domainRule(url) else linkRule(url)
-                if (remove) store.removeCustom(raw) else store.appendCustom(raw)
+                val changed = if (remove) store.removeCustom(raw) else store.appendCustom(raw)
                 reloadFilters()
                 val label = if (domainAction) domain(url) else url.substring(url.indexOf("://") + 3)
-                ViaToast.show(activity, activity.getString(if (remove) R.string.unblock_hint else R.string.block_hint, label))
+                if (remove && changed) {
+                    ViaToast.show(
+                        activity,
+                        activity.getString(R.string.unblock_hint, label),
+                        actionText = activity.getString(R.string.undo),
+                    ) {
+                        if (store.appendCustom(raw)) reloadFilters()
+                    }
+                } else {
+                    ViaToast.show(activity, activity.getString(if (remove) R.string.unblock_hint else R.string.block_hint, label))
+                }
             }
-            else -> return false
         }
-        return true
     }
 
     /** ua.u1 / s6.e0: one media URL opens the selected player; several show a URL chooser. */
@@ -211,6 +241,7 @@ class ResourceImageActions(
                 }.onFailure { ViaToast.show(activity, R.string.toast_operation_failed) }
             }
         }
+        if (request.flags and COPY != 0) copyImageToClipboard(file)
         if (request.flags and SHARE != 0) {
             val mime = dev.ujhhgtg.via.downloads.DownloadMimeTypes.mime(file.extension, "image/*")
             val uri = dev.ujhhgtg.via.BrowserFileProvider.uri(activity, file)
@@ -248,11 +279,23 @@ class ResourceImageActions(
         }
     }
 
+    private fun copyImageToClipboard(file: java.io.File) {
+        runCatching {
+            check(file.isFile && file.canRead())
+            val clipboard = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            val uri = dev.ujhhgtg.via.BrowserFileProvider.uri(activity, file)
+            clipboard.setPrimaryClip(ClipData.newUri(activity.contentResolver, activity.getString(R.string.copy_image), uri))
+            ViaToast.show(activity, R.string.toast_copy_image_successful)
+        }.onFailure {
+            ViaToast.show(activity, R.string.toast_operation_failed)
+        }
+    }
+
     /** The image action and download confirmation share the same original l5.a/l5.c decoder. */
     private fun dataMime(data: String) = dev.ujhhgtg.via.downloads.DownloadDataUrl.mime(data)
     private fun writeDataUrl(data: String, output: java.io.OutputStream) {
         check(dev.ujhhgtg.via.downloads.DownloadDataUrl.write(data, output))
     }
 
-    companion object { const val SHARE = 1; const val SCAN = 2; const val SAVE = 4 }
+    companion object { const val SHARE = 1; const val SCAN = 2; const val SAVE = 4; const val COPY = 8 }
 }

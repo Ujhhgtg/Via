@@ -7,7 +7,7 @@ class CustomTab : Shell() {
     override fun onCreate(savedInstanceState: Bundle?) {
         val launch = intent ?: Intent(this, CustomTab::class.java)
         val scheme = launch.getIntExtra("androidx.browser.customtabs.extra.COLOR_SCHEME", 0)
-        // mark.via.CustomTab selects the explicit light/dark theme before FragmentActivity.onCreate.
+        // mark.via.CustomTab selects the explicit light/dark theme before Shell.onCreate.
         if (scheme == 2) setTheme(R.style.Theme_Via_Dark)
         else if (scheme == 1) setTheme(R.style.Theme_Via)
         launch.putExtra("KEY_URL", launch.dataString)

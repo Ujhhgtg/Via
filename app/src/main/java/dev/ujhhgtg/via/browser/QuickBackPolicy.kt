@@ -2,6 +2,8 @@ package dev.ujhhgtg.via.browser
 
 import dev.ujhhgtg.via.data.BrowserPreferences
 import dev.ujhhgtg.via.data.SiteConfiguration
+import dev.ujhhgtg.via.data.settings.SiteFlags
+import dev.ujhhgtg.via.data.settings.WebFlags
 import dev.ujhhgtg.via.search.UrlInputText
 
 /** e8.i.K/N: decide whether navigation gets a separately retained page. */
@@ -35,8 +37,8 @@ internal class QuickBackPolicy(
     internal fun enabled(url: String?): Boolean {
         val authority = if (url == null) "" else DocumentPolicy.authority(url)
         val site = siteConfiguration(authority)
-        if (site?.isEnabled == true && site.overrides(131072)) return site.backWithoutReload(preferences.webFlags)
-        return preferences.webFlags and 512 != 0 && allowedAuthority(authority)
+        if (site?.isEnabled == true && site.overrides(SiteFlags.QUICK_BACK)) return site.backWithoutReload(preferences.webFlags)
+        return preferences.webFlags and WebFlags.QUICK_BACK != 0L && allowedAuthority(authority)
     }
 
     companion object {

@@ -3,22 +3,33 @@ package dev.ujhhgtg.via.downloads
 import android.app.Activity
 import android.content.ComponentName
 import android.content.Intent
-import android.graphics.Rect
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.InsetDrawable
-import android.view.Gravity
-import android.view.LayoutInflater
-import android.view.View
-import android.view.ViewGroup
-import android.widget.ImageView
-import android.widget.TextView
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.drawable.toBitmap
 import dev.ujhhgtg.via.ui.ViaToast
-import androidx.recyclerview.widget.GridLayoutManager
-import androidx.recyclerview.widget.RecyclerView
+import dev.ujhhgtg.via.ui.theme.ViaTheme
+import dev.ujhhgtg.via.ui.theme.viaColors
 import dev.ujhhgtg.via.R
-import dev.ujhhgtg.via.data.BrowserPreferences
-import dev.ujhhgtg.via.settings.settingsColor
 import dev.ujhhgtg.via.ui.dialog.ViaDialog
 
 /** mark.via.download.p1/r1/w1: Via's application grid and built-in PDF preview entry. */
@@ -34,7 +45,7 @@ internal object DownloadOpenWith {
         fun dp(value: Int) = (activity.resources.displayMetrics.density * value + .5f).toInt()
         val options = mutableListOf<Option>()
         if (mime == "application/pdf") {
-            val icon = ContextCompat.getDrawable(activity, R.drawable.document)?.mutate()?.apply { setTint(settingsColor(activity, R.attr.viaPrimaryTextColor, 0xff444444.toInt())) }
+            val icon = ContextCompat.getDrawable(activity, R.drawable.document)?.mutate()?.apply { setTint(activity.viaColors().primaryText.toArgb()) }
             options += Option(activity.getString(R.string.open_option_pdf_preview), icon?.let { InsetDrawable(it, dp(4)) }, previewPdf)
         }
         val intent = Intent(if (mime == "application/vnd.android.package-archive") Intent.ACTION_INSTALL_PACKAGE else Intent.ACTION_VIEW)
@@ -50,31 +61,39 @@ internal object DownloadOpenWith {
             }
         }
         val dialog = ViaDialog(activity).title(R.string.open_with).negative(android.R.string.cancel)
-        // i.xml / p1.m3: the empty state is the layout's own "No available ways" text, not the shrug.
-        if (options.isEmpty()) dialog.customView(TextView(activity).apply {
-            setText(R.string.open_file_no_available_options)
-            setTextAppearance(R.style.Via_Dialog_SecondaryText); gravity = Gravity.CENTER
-            setPadding(dp(16), dp(16), dp(16), dp(8))
-        }) else {
-            val available = minOf(activity.window.decorView.width, activity.window.decorView.height) - dp(72)
-            val columns = maxOf(1, available / dp(95))
-            dialog.customView(RecyclerView(activity).apply {
-                layoutManager = GridLayoutManager(activity, columns)
-                setPadding(dp(8), 0, dp(8), 0); clipToPadding = false; overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
-                addItemDecoration(object : RecyclerView.ItemDecoration() {
-                    override fun getItemOffsets(outRect: Rect, view: View, parent: RecyclerView, state: RecyclerView.State) { outRect.set(dp(4), dp(4), dp(4), dp(4)) }
-                })
-                adapter = object : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
-                    override fun getItemCount() = options.size
-                    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder = object : RecyclerView.ViewHolder(LayoutInflater.from(activity).inflate(R.layout.download_open_option, parent, false)) {}
-                    override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
-                        val option = options[position]
-                        holder.itemView.findViewById<ImageView>(R.id.download_open_icon).setImageDrawable(option.icon)
-                        holder.itemView.findViewById<TextView>(R.id.download_open_title).apply { text = option.title; typeface = BrowserPreferences(activity).selectedTypeface() }
-                        holder.itemView.setOnClickListener { dialog.dismiss(); option.open() }
+        if (options.isEmpty()) {
+            dialog.message(R.string.open_file_no_available_options)
+        } else {
+            dialog.customContent {
+                LazyVerticalGrid(
+                    columns = GridCells.Adaptive(95.dp),
+                    modifier = Modifier.padding(horizontal = 8.dp).heightIn(max = 360.dp),
+                ) {
+                    items(options) { option ->
+                        Column(
+                            modifier = Modifier.padding(4.dp).clickable {
+                                dialog.dismiss()
+                                option.open()
+                            }.padding(top = 12.dp, bottom = 4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            option.icon?.let { icon ->
+                                val image = remember(icon) { icon.toBitmap(dp(32), dp(32)).asImageBitmap() }
+                                Image(image, null, Modifier.size(32.dp))
+                            }
+                            BasicText(
+                                option.title.toString(),
+                                modifier = Modifier.padding(top = 8.dp, start = 4.dp, end = 4.dp),
+                                style = ViaTheme.typography.rowTitle.copy(
+                                    fontSize = 11.sp, lineHeight = 15.sp, textAlign = TextAlign.Center,
+                                    color = ViaTheme.colors.primaryText,
+                                ),
+                                minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
-            })
+            }
         }
         dialog.show()
     }

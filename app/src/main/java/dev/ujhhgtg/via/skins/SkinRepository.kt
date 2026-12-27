@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.ContentResolver
 import android.net.Uri
 import android.provider.OpenableColumns
+import dev.ujhhgtg.via.common.StagedDeletion
+import dev.ujhhgtg.via.common.StagedFileTrash
 import java.io.File
 import java.io.InputStream
 import java.util.zip.ZipInputStream
@@ -16,12 +18,18 @@ class SkinRepository(context: Context) {
     val directory: File = directory(context)
     private val resolver = context.applicationContext.contentResolver
 
-    fun list(): List<SkinEntry> = directory.listFiles().orEmpty()
-        .filter(File::isDirectory)
-        .map { SkinEntry(it.name, it.name, it.lastModified()) }
-        .sortedByDescending(SkinEntry::modified)
+    fun list(): List<SkinEntry> {
+        StagedFileTrash.pruneOrphanedTrash(listOf(directory))
+        return directory.listFiles().orEmpty()
+            .filter { it.isDirectory && it.name != StagedFileTrash.TRASH_DIR_NAME }
+            .map { SkinEntry(it.name, it.name, it.lastModified()) }
+            .sortedByDescending(SkinEntry::modified)
+    }
 
     fun delete(name: String): Boolean = name.isNotEmpty() && deleteTree(File(directory, name))
+
+    fun stageDelete(name: String): StagedDeletion =
+        if (name.isEmpty()) StagedDeletion(emptyList()) else StagedFileTrash.stageDelete(File(directory, name))
 
     /** lb.k.f3 accepts a known size in [0, 12 MiB]; the extension is not a validator. */
     fun importSkin(uri: Uri): SkinEntry? {

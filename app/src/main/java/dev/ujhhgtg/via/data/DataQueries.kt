@@ -1,15 +1,9 @@
 package dev.ujhhgtg.via.data
 
-import android.database.sqlite.SQLiteDatabase
-import java.net.IDN
-import java.net.URLDecoder
+import dev.ujhhgtg.via.browser.UrlPunycode
+import dev.ujhhgtg.via.search.UrlInputText
 
-internal inline fun <T> SQLiteDatabase.transaction(block: () -> T): T {
-    beginTransaction()
-    return try { block().also { setTransactionSuccessful() } } finally { endTransaction() }
-}
-
-/** URL lookup alternatives from z8/i0.f: a root slash, IDN host and decoded path. */
+/** URL lookup alternatives: root slash, IDN Unicode host, and safely decoded non-ASCII path. */
 internal fun urlLookupVariants(url: String): Array<String> {
     if (url.isEmpty()) return arrayOf(url)
     val values = linkedSetOf(url)
@@ -21,15 +15,21 @@ internal fun urlLookupVariants(url: String): Array<String> {
     if (rootSlash) values.add(url.dropLast(1))
     val hostEnd = if (pathStart < 0) url.length else pathStart
     var unicode: String? = null
-    if (url.indexOf("xn--", hostStart) > 0) {
-        unicode = url.substring(0, hostStart) + IDN.toUnicode(url.substring(hostStart, hostEnd)) + url.substring(hostEnd)
-        values.add(unicode)
-        if (rootSlash) values.add(unicode.dropLast(1))
+    val rawHost = url.substring(hostStart, hostEnd)
+    if (rawHost.contains("xn--", ignoreCase = true)) {
+        val decodedHost = UrlPunycode.decodeHost(rawHost, checkSpoof = false)
+        if (decodedHost != rawHost) {
+            unicode = url.substring(0, hostStart) + decodedHost + url.substring(hostEnd)
+            values.add(unicode)
+            if (rootSlash) values.add(unicode.dropLast(1))
+        }
     }
-    if (pathStart > 0 && !rootSlash && url.substring(pathStart).contains('%')) {
-        val path = try { URLDecoder.decode(url.substring(pathStart), "UTF-8") } catch (_: IllegalArgumentException) { url.substring(pathStart) }
-        values.add(url.substring(0, pathStart) + path)
-        unicode?.let { values.add(it.substring(0, it.indexOf('/', hostStart)) + path) }
+    if (pathStart > 0 && !rootSlash && '%' in url.substring(pathStart)) {
+        val path = UrlInputText.decodePercentSafe(url.substring(pathStart))
+        if (path != url.substring(pathStart)) {
+            values.add(url.substring(0, pathStart) + path)
+            unicode?.let { values.add(it.substring(0, it.indexOf('/', hostStart)) + path) }
+        }
     }
     return values.toTypedArray()
 }

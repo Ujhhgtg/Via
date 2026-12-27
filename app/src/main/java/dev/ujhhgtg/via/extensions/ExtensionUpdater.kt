@@ -12,8 +12,8 @@ object ExtensionUpdater {
     /** Main thread. Returns how many extensions were updated. */
     suspend fun updateDue(manager: ExtensionManager, preferences: BrowserPreferences, now: Long = System.currentTimeMillis()): Int {
         if (!preferences.extensionsEnabled) return 0
-        if (!isDue(preferences.extensionUpdateInterval, preferences.getLong(LAST_CHECK, 0L), now)) return 0
-        preferences.putLong(LAST_CHECK, now)
+        if (!isDue(preferences.extensionUpdateInterval, preferences.extensionsLastUpdated, now)) return 0
+        preferences.extensionsLastUpdated = now
         return manager.list().filter { it.userEnabled }.count { runCatching { manager.update(it.id) != null }.getOrDefault(false) }
     }
 }

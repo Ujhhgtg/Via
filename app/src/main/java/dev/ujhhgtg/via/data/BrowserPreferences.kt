@@ -1,238 +1,244 @@
 package dev.ujhhgtg.via.data
 
 import android.content.Context
-import android.content.SharedPreferences
+import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.Typeface
 import android.os.LocaleList
-import androidx.core.content.edit
 import dev.ujhhgtg.via.common.GeneratedDocumentState
-import org.json.JSONObject
+import dev.ujhhgtg.via.data.settings.AppFlags
+import dev.ujhhgtg.via.data.settings.AppSettings
+import dev.ujhhgtg.via.data.settings.AppSettingsStore
+import dev.ujhhgtg.via.data.settings.BookmarkOrder
+import dev.ujhhgtg.via.data.settings.BookmarkViewMode
+import dev.ujhhgtg.via.data.settings.BrowserAction
+import dev.ujhhgtg.via.data.settings.BrowserMenuItem
+import dev.ujhhgtg.via.data.settings.ClearDataCategory
+import dev.ujhhgtg.via.data.settings.CloudServerRegion
+import dev.ujhhgtg.via.data.settings.ContextMenuItem
+import dev.ujhhgtg.via.data.settings.FullScreenMode
+import dev.ujhhgtg.via.data.settings.HomeLogoStyle
+import dev.ujhhgtg.via.data.settings.LabFlags
+import dev.ujhhgtg.via.data.settings.NightMode
+import dev.ujhhgtg.via.data.settings.RestoreTabsMode
+import dev.ujhhgtg.via.data.settings.ScreenOrientation
+import dev.ujhhgtg.via.data.settings.SearchProviderId
+import dev.ujhhgtg.via.data.settings.SearchSuggestionSource
+import dev.ujhhgtg.via.data.settings.SettingsMigration
+import dev.ujhhgtg.via.data.settings.SslWarningType
+import dev.ujhhgtg.via.data.settings.SyncProvider
+import dev.ujhhgtg.via.data.settings.ToolbarLayoutMode
+import dev.ujhhgtg.via.data.settings.UrlBoxMode
+import dev.ujhhgtg.via.data.settings.UserAgentId
+import dev.ujhhgtg.via.data.settings.VideoGesture
+import dev.ujhhgtg.via.data.settings.VideoOrientation
+import dev.ujhhgtg.via.data.settings.WebFlags
 import java.io.File
+import java.net.URLEncoder
 import java.util.Locale
+import kotlinx.coroutines.flow.StateFlow
+import org.json.JSONObject
 
-/** The two stores used by Via's w9.k: persistent `settings`, plus the in-memory sync overlay. */
+/**
+ * Typed preferences facade backed by [AppSettingsStore] (Jetpack DataStore + in-memory StateFlow).
+ */
 class BrowserPreferences(context: Context) {
     private val appContext = context.applicationContext
-    private val values: SharedPreferences = context.applicationContext.getSharedPreferences("settings", Context.MODE_PRIVATE)
+    private val store = AppSettingsStore.get(appContext)
 
-    var agreementLevel: Int get() = int("agreement2", 0); set(value) = putInt("agreement2", value)
-    var webFlags: Int get() = int("webflag", 96495261); set(value) = putInt("webflag", value)
-    var userAgentChoice: Int get() = int("uachoice", 0); set(value) = putInt("uachoice", value)
-    var userAgent: String get() = string("uastring", "") ?: ""; set(value) = putString("uastring", value.replace(Regex("[\\t\\r\\n]"), " "))
-    var home: String get() = string("home", "about:home") ?: "about:home"; set(value) = putString("home", value)
-    var searchUrl: String get() = string("searchurl", "https://www.google.com/search?q=") ?: "https://www.google.com/search?q="; set(value) = putString("searchurl", value)
-    var language: String? get() = string("language", null); set(value) = putString("language", value)
-    var textSize: Int
-        get() {
-            val value = int("textsize", 100)
-            // w9.k.D0 migrates the five legacy choices on first read, without a database migration.
-            if (value > 5) return value
-            return intArrayOf(130, 115, 100, 85, 70)[(if (value in 1..5) value else 3) - 1]
-                .also { putInt("textsize", it) }
-        }
-        set(value) = putInt("textsize", value)
-    var readerTextSize: Int get() = int("readertextsize", 17); set(value) = putInt("readertextsize", value)
-    var nightMode: Int get() = int("nightmode2", 2); set(value) = putInt("nightmode2", value)
-    /** w9.k.d/R0/m0: 0/1 force light/dark; 2/3 follow the current system light/dark state. */
-    val isNightMode: Boolean get() = nightMode == 1 || nightMode == 3
+    val flow: StateFlow<AppSettings> get() = store.flow
+    private inline val s: AppSettings get() = store.current
+    private inline fun edit(crossinline transform: (AppSettings) -> AppSettings) = store.update { transform(it) }
+
+    var webFlags: Long get() = s.webFlags; set(v) = edit { it.copy(webFlags = v) }
+    var userAgentChoice: UserAgentId get() = s.userAgentChoice; set(v) = edit { it.copy(userAgentChoice = v) }
+    var userAgent: String get() = s.userAgent; set(v) = edit { it.copy(userAgent = v.replace(Regex("[\\t\\r\\n]"), " ")) }
+    var home: String get() = s.home; set(v) = edit { it.copy(home = v) }
+    var searchUrl: String get() = s.searchUrl; set(v) = edit { it.copy(searchUrl = v) }
+    var language: String? get() = s.language; set(v) = edit { it.copy(language = v) }
+    var textSize: Int get() = s.textSize; set(v) = edit { it.copy(textSize = v) }
+    var readerTextSize: Int get() = s.readerTextSize; set(v) = edit { it.copy(readerTextSize = v) }
+    var nightMode: NightMode get() = s.nightMode; set(v) = edit { it.copy(nightMode = v) }
+    val isNightMode: Boolean get() = nightMode.isDark
+
     fun setNightMode(enabled: Boolean, systemNight: Boolean) {
-        nightMode = if (enabled == systemNight) if (systemNight) 3 else 2 else if (enabled) 1 else 0
+        nightMode = when {
+            enabled == systemNight -> if (systemNight) NightMode.SYSTEM_DARK else NightMode.SYSTEM_LIGHT
+            enabled -> NightMode.MANUAL_DARK
+            else -> NightMode.MANUAL_LIGHT
+        }
     }
+
     fun updateSystemNightMode(systemNight: Boolean): Boolean {
         val mode = nightMode
-        if (mode == 0 || mode == 1 || (mode == 3) == systemNight) return false
-        nightMode = if (systemNight) 3 else 2
+        if (!mode.followsSystem || mode.isDark == systemNight) return false
+        nightMode = if (systemNight) NightMode.SYSTEM_DARK else NightMode.SYSTEM_LIGHT
         GeneratedDocumentState.initialize(this)
         GeneratedDocumentState.mark(GeneratedDocumentState.ALL_DOCUMENTS)
         return true
     }
-    var nightFilter: Int get() = int("nightfilter", 77).coerceIn(0, 255); set(value) = putInt("nightfilter", value)
-    var readerThemeColor: Int get() = int("readerthemecolor", 0); set(value) = putInt("readerthemecolor", value)
-    var bookmarkViewMode: Int get() = int("bookmarksviewmode", 0); set(value) = putInt("bookmarksviewmode", value)
-    var bookmarkOrder: Int get() = int("bookmarksorder", 0); set(value) = putInt("bookmarksorder", value)
-    var clearDataOnExit: Int get() = int("cleardataonexit2", 0); set(value) = putInt("cleardataonexit2", value)
-    var clearData: Int get() = int("cleardata2", 7); set(value) = putInt("cleardata2", value)
-    var fullScreenMode: Int get() = int("fullscreenmode", 0); set(value) = putInt("fullscreenmode", value)
-    var screenOrientation: Int get() = int("screenOrientation", 1); set(value) = putInt("screenOrientation", value)
-    var videoOrientation: Int get() = int("videoorientation", 0); set(value) = putInt("videoorientation", value)
-    var searchSuggestion: Int get() = int("searchsuggestion", 31); set(value) = putInt("searchsuggestion", value)
-    var restoreClosedTabs: Int get() = int("restoreclosedtabs", 0); set(value) = putInt("restoreclosedtabs", value)
-    var tabShortcut: Int get() = int("keytab", 5); set(value) = putInt("keytab", value)
-    var homeShortcut: Int get() = int("keyhome", 4); set(value) = putInt("keyhome", value)
-    var backShortcut: Int get() = int("keyback", 2); set(value) = putInt("keyback", value)
-    var forwardShortcut: Int get() = int("keyforward", 3); set(value) = putInt("keyforward", value)
-    var menuShortcut: Int get() = int("keymenu", 1); set(value) = putInt("keymenu", value)
-    var gestureToolbarLeft: Int get() = int("gesturetoolbarleft", 10); set(value) = putInt("gesturetoolbarleft", value)
-    var gestureToolbarRight: Int get() = int("gesturetoolbarright", 11); set(value) = putInt("gesturetoolbarright", value)
-    var urlBoxMode: Int get() = int("urlbox", 0); set(value) = putInt("urlbox", value)
-    var urlBarColor: Int get() = int("urlbarcolor", -1); set(value) = putInt("urlbarcolor", value)
-    var fabSize: Int get() = int("fab", 80); set(value) = putInt("fab", value)
-    var cloudServer: Int get() = int("cloudserver", if (Locale.getDefault().country.equals("CN", true)) 1 else 0); set(value) = putInt("cloudserver", value)
-    var syncingChoice: Int get() = int("syncingchoice", 0); set(value) = putInt("syncingchoice", value)
-    var dataVersion: Int get() = int("data_version", 0); set(value) = putInt("data_version", value)
-    var changeLogCode: Int get() = int("changelogcode", 0); set(value) = putInt("changelogcode", value)
-    var appUi: Int get() = int("appui2", -1); set(value) = putInt("appui2", value)
-    // w9.a.f13317b: c0.f() is true for this build, hence 1024 | 226 = 1250.
-    var appFlags: Int get() = int("appflag", 1250); set(value) = putInt("appflag", value)
-    var webFlags2: Int get() = int("webflag2", 0); set(value) = putInt("webflag2", value)
-    var adBlockedTimes: Int get() = int("adblockedtimes", 0); set(value) = putInt("adblockedtimes", value)
-    var backgroundInfo: Int get() = int("bginfo", 0); set(value) = putInt("bginfo", value)
-    var cloudTag: Int get() = int("cloudtag", -1); set(value) = putInt("cloudtag", value)
-    var customInfo: Int get() = int("custominfo", 0); set(value) = putInt("custominfo", value)
-    var dataChecker: Int get() = int("datachecker2", 0); set(value) = putInt("datachecker2", value)
-    var duaChoice: Int get() = int("duachoice", 0); set(value) = putInt("duachoice", value)
-    var favoritesInfo: Int get() = int("favinfo", 1638446); set(value) = putInt("favinfo", value)
-    var hardwareShortcut: Int get() = int("hwshorcut", 0); set(value) = putInt("hwshorcut", value)
-    var ignoredSslWarning: Int get() = int("ignoredsslwarning", 0); set(value) = putInt("ignoredsslwarning", value)
-    var labFlags: Int get() = int("labflag", 0); set(value) = putInt("labflag", value)
-    var logoChoice: Int get() = int("logochioce", 0); set(value) = putInt("logochioce", value)
-    var logoInfo: Int get() = int("logoinfo2", 193766400); set(value) = putInt("logoinfo2", value)
-    var readAloudSpeedPercent: Int get() = int("readaloudspeed", 100); set(value) = putInt("readaloudspeed", value)
-    /** Via's CN build resolves an unset search2 to Baidu (-2) through z8.v2.a(). */
-    var searchMode: Int get() = int("search2", dev.ujhhgtg.via.search.BuiltinSearchProviders.DEFAULT_ID); set(value) = putInt("search2", value)
-    var searchInfo: Int get() = int("searchinfo", 2490468); set(value) = putInt("searchinfo", value)
-    var version: Int get() = int("version", 0); set(value) = putInt("version", value)
-    var login: Boolean get() = getBoolean("login", false); set(value) = putBoolean("login", value)
-    // w9.k.K2 -> w9.r.h: the default is the platform force-dark capability (API 29+).
-    /** WebView's "Force dark mode for web contents". The key keeps its legacy name for saved settings and backups. */
-    var forceDarkPages: Boolean get() = getBoolean("nightcss", true); set(value) = putBoolean("nightcss", value)
-    /** Night mode leaves the customized homepage background color/image at its day appearance when set. */
-    var disableHomeBackgroundDimming: Boolean get() = getBoolean("nightnobgdim", false); set(value) = putBoolean("nightnobgdim", value)
-    var searchToolBarDisabled: String? get() = string("searchtoolbardisabled", null); set(value) = putString("searchtoolbardisabled", value)
-    var searchToolBarOrder: String get() = string("searchtoolbarorder", "") ?: ""; set(value) = putString("searchtoolbarorder", value)
-    var searchShortcuts: String get() = string("searchshortcuts", "") ?: ""; set(value) = putString("searchshortcuts", value)
-    var displayedMenus: String? get() = string("displayedmenus", null); set(value) = putString("displayedmenus", value)
-    var hiddenMenus: String? get() = string("hiddenmenus", null); set(value) = putString("hiddenmenus", value)
 
-    /** w9.k.z1/z2: the element-menu ids hidden behind More options. */
-    var hiddenContextMenus: String? get() = string("hiddenctxmenus", null); set(value) = putString("hiddenctxmenus", value)
-    var skin: String get() = string("skin", "") ?: ""; set(value) = putString("skin", value)
-    var cssTheme: String? get() = decodedString("csstheme"); set(value) = putEncodedString("csstheme", value?.trim())
-    var readerCustomCss: String? get() = string("readercustomcss", null); set(value) = putString("readercustomcss", value)
-    var uiFont: String get() = string("uifont", "") ?: ""; set(value) = putString("uifont", value)
-    var downloadDirectory: String get() = string("downloaddir", "Download") ?: "Download"; set(value) = putString("downloaddir", value)
-    var videoPlayer: String? get() = string("videoplayer", null); set(value) = putString("videoplayer", value)
-    var backgroundHome: String? get() = decodedString("bghome"); set(value) = putEncodedString("bghome", value?.trim())
-    var disabledAddons: String get() = string("disabledaddons", "") ?: ""; set(value) = putString("disabledaddons", value)
-    var downloadManager: String? get() = string("dlmanager", null); set(value) = putString("dlmanager", value)
-    var duaString: String? get() = string("duastring", null); set(value) = putString("duastring", value)
-    var homeTag: String? get() = decodedString("taghome"); set(value) = putEncodedString("taghome", value?.trim())
-    var languageUserName: String get() = string("username", "") ?: ""; set(value) = putString("username", value)
-    val hasStoredPassword: Boolean get() = !string("userpsw", "").isNullOrEmpty()
+    var nightFilter: Int get() = s.nightFilter.coerceIn(0, 255); set(v) = edit { it.copy(nightFilter = v.coerceIn(0, 255)) }
+    var readerThemeColor: Int get() = s.readerThemeColor; set(v) = edit { it.copy(readerThemeColor = v) }
+    var bookmarkViewMode: BookmarkViewMode get() = s.bookmarkViewMode; set(v) = edit { it.copy(bookmarkViewMode = v) }
+    var bookmarkOrder: BookmarkOrder get() = s.bookmarkOrder; set(v) = edit { it.copy(bookmarkOrder = v) }
+    var clearDataOnExit: Set<ClearDataCategory> get() = s.clearDataOnExit; set(v) = edit { it.copy(clearDataOnExit = v) }
+    var clearData: Set<ClearDataCategory> get() = s.clearData; set(v) = edit { it.copy(clearData = v) }
+    var fullScreenMode: FullScreenMode get() = s.fullScreenMode; set(v) = edit { it.copy(fullScreenMode = v) }
+    var screenOrientation: ScreenOrientation get() = s.screenOrientation; set(v) = edit { it.copy(screenOrientation = v) }
+    var videoOrientation: VideoOrientation get() = s.videoOrientation; set(v) = edit { it.copy(videoOrientation = v) }
+    var searchSuggestions: Set<SearchSuggestionSource>
+        get() = s.searchSuggestions
+        set(v) = edit { it.copy(searchSuggestions = v) }
+    var restoreClosedTabs: RestoreTabsMode get() = s.restoreClosedTabs; set(v) = edit { it.copy(restoreClosedTabs = v) }
+    var tabShortcut: BrowserAction get() = s.tabShortcut; set(v) = edit { it.copy(tabShortcut = v) }
+    var homeShortcut: BrowserAction get() = s.homeShortcut; set(v) = edit { it.copy(homeShortcut = v) }
+    var backShortcut: BrowserAction get() = s.backShortcut; set(v) = edit { it.copy(backShortcut = v) }
+    var forwardShortcut: BrowserAction get() = s.forwardShortcut; set(v) = edit { it.copy(forwardShortcut = v) }
+    var menuShortcut: BrowserAction get() = s.menuShortcut; set(v) = edit { it.copy(menuShortcut = v) }
+    var gestureToolbarLeft: BrowserAction get() = s.gestureToolbarLeft; set(v) = edit { it.copy(gestureToolbarLeft = v) }
+    var gestureToolbarRight: BrowserAction get() = s.gestureToolbarRight; set(v) = edit { it.copy(gestureToolbarRight = v) }
+    var urlBoxMode: UrlBoxMode get() = s.urlBoxMode; set(v) = edit { it.copy(urlBoxMode = v) }
+    var urlBarColor: Int get() = s.urlBarColor; set(v) = edit { it.copy(urlBarColor = v) }
+    var fabSize: Int get() = s.fabSize; set(v) = edit { it.copy(fabSize = v) }
+    var cloudServer: CloudServerRegion
+        get() = s.cloudServer ?: if (Locale.getDefault().country.equals("CN", true)) CloudServerRegion.CHINA else CloudServerRegion.GLOBAL
+        set(v) = edit { it.copy(cloudServer = v) }
+    var syncingChoice: SyncProvider get() = s.syncingChoice; set(v) = edit { it.copy(syncingChoice = v) }
+    var changeLogCode: Int get() = s.changeLogCode; set(v) = edit { it.copy(changeLogCode = v) }
+    var appUi: ToolbarLayoutMode? get() = s.appUi; set(v) = edit { it.copy(appUi = v) }
+    var appFlags: Int get() = s.appFlags; set(v) = edit { it.copy(appFlags = v) }
+    var adBlockedTimes: Int get() = s.adBlockedTimes; set(v) = edit { it.copy(adBlockedTimes = v) }
+    var backgroundInfo: Int get() = s.backgroundInfo; set(v) = edit { it.copy(backgroundInfo = v) }
+    var cloudTag: Int get() = s.cloudTag; set(v) = edit { it.copy(cloudTag = v) }
+    var customInfo: Int get() = s.customInfo; set(v) = edit { it.copy(customInfo = v) }
+    var dataChecker: Int get() = s.dataChecker; set(v) = edit { it.copy(dataChecker = v) }
+    var duaChoice: UserAgentId get() = s.desktopUserAgentChoice; set(v) = edit { it.copy(desktopUserAgentChoice = v) }
+    var favoritesInfo: Int get() = s.favoritesInfo; set(v) = edit { it.copy(favoritesInfo = v) }
+    var hardwareShortcut: Int get() = s.hardwareShortcut; set(v) = edit { it.copy(hardwareShortcut = v) }
+    var ignoredSslWarning: Set<SslWarningType> get() = s.ignoredSslWarning; set(v) = edit { it.copy(ignoredSslWarning = v) }
+    var labFlags: Int get() = s.labFlags; set(v) = edit { it.copy(labFlags = v) }
+    var logoChoice: HomeLogoStyle get() = s.logoChoice; set(v) = edit { it.copy(logoChoice = v) }
+    var logoInfo: Int get() = s.logoInfo; set(v) = edit { it.copy(logoInfo = v) }
+    var readAloudSpeedPercent: Int get() = s.readAloudSpeedPercent; set(v) = edit { it.copy(readAloudSpeedPercent = v) }
+    var searchProvider: SearchProviderId get() = s.searchProvider; set(v) = edit { it.copy(searchProvider = v) }
+    var searchInfo: Int get() = s.searchInfo; set(v) = edit { it.copy(searchInfo = v) }
+    var version: Int get() = s.version; set(v) = edit { it.copy(version = v) }
+    var login: Boolean get() = s.login; set(v) = edit { it.copy(login = v) }
+    var forceDarkPages: Boolean get() = s.forceDarkPages; set(v) = edit { it.copy(forceDarkPages = v) }
+    var disableHomeBackgroundDimming: Boolean
+        get() = s.disableHomeBackgroundDimming
+        set(v) = edit { it.copy(disableHomeBackgroundDimming = v) }
+    var searchToolBarDisabled: Set<SearchProviderId>
+        get() = s.searchToolBarDisabled
+        set(v) = edit { it.copy(searchToolBarDisabled = v) }
+    var searchToolBarOrder: List<SearchProviderId>
+        get() = s.searchToolBarOrder
+        set(v) = edit { it.copy(searchToolBarOrder = v) }
+    var searchShortcuts: Map<SearchProviderId, String>
+        get() = s.searchShortcuts
+        set(v) = edit { it.copy(searchShortcuts = v) }
+    var displayedMenus: List<BrowserMenuItem>? get() = s.displayedMenus; set(v) = edit { it.copy(displayedMenus = v) }
+    var hiddenMenus: List<BrowserMenuItem>? get() = s.hiddenMenus; set(v) = edit { it.copy(hiddenMenus = v) }
+    var hiddenContextMenus: Set<ContextMenuItem>? get() = s.hiddenContextMenus; set(v) = edit { it.copy(hiddenContextMenus = v) }
+    var skin: String get() = s.skin; set(v) = edit { it.copy(skin = v) }
+    var cssTheme: String? get() = s.cssTheme; set(v) = edit { it.copy(cssTheme = v?.trim()) }
+    var readerCustomCss: String? get() = s.readerCustomCss; set(v) = edit { it.copy(readerCustomCss = v) }
+    var uiFont: String get() = s.uiFont; set(v) = edit { it.copy(uiFont = v) }
+    var downloadDirectory: String get() = s.downloadDirectory; set(v) = edit { it.copy(downloadDirectory = v) }
+    var videoPlayer: String? get() = s.videoPlayer; set(v) = edit { it.copy(videoPlayer = v) }
+    var backgroundHome: String? get() = s.backgroundHome; set(v) = edit { it.copy(backgroundHome = v?.trim()) }
+    var downloadManager: String? get() = s.downloadManager; set(v) = edit { it.copy(downloadManager = v) }
+    var duaString: String? get() = s.duaString; set(v) = edit { it.copy(duaString = v) }
+    var homeTag: String? get() = s.homeTag; set(v) = edit { it.copy(homeTag = v?.trim()) }
+    var languageUserName: String get() = s.username; set(v) = edit { it.copy(username = v) }
+    var passwordHash: String get() = s.passwordHash; set(v) = edit { it.copy(passwordHash = v) }
+    val hasStoredPassword: Boolean get() = s.passwordHash.isNotEmpty()
 
-    fun getBoolean(key: String, default: Boolean = false) = if (key.isEmpty()) default else values.getBoolean(key, default)
-    fun getInt(key: String, default: Int = 0) = int(key, default)
-    fun getLong(key: String, default: Long = 0L) = if (key.isEmpty()) default else values.getLong(key, default)
-    fun getString(key: String, default: String? = null) = string(key, default)
-    fun putBoolean(key: String, value: Boolean) { if (key.isNotEmpty()) values.edit {
-        putBoolean(
-            key,
-            value
-        )
-    } }
-    fun putInt(key: String, value: Int) { if (key.isNotEmpty()) values.edit { putInt(key, RemovedFeatureMigration.normalizeInt(key, value)) } }
-    fun putLong(key: String, value: Long) { if (key.isNotEmpty()) values.edit {
-        putLong(
-            key,
-            value
-        )
-    } }
-    fun putString(key: String, value: String?) {
-        if (key.isNotEmpty()) values.edit { putString(key, RemovedFeatureMigration.normalizeString(key, value)) } }
-    private fun decodedString(key: String): String? = string(key, null)?.let { encoded ->
-        runCatching { String(android.util.Base64.decode(encoded, android.util.Base64.DEFAULT), Charsets.UTF_8).trim() }.getOrDefault("")
+    var scriptUpdateInterval: Long get() = s.scriptUpdateInterval; set(v) = edit { it.copy(scriptUpdateInterval = v) }
+    var scriptsLastUpdated: Long get() = s.scriptsLastUpdated; set(v) = edit { it.copy(scriptsLastUpdated = v) }
+    var extensionsEnabled: Boolean get() = s.extensionsEnabled; set(v) = edit { it.copy(extensionsEnabled = v) }
+    var extensionUpdateInterval: Long get() = s.extensionUpdateInterval; set(v) = edit { it.copy(extensionUpdateInterval = v) }
+    var extensionsLastUpdated: Long get() = s.extensionsLastUpdated; set(v) = edit { it.copy(extensionsLastUpdated = v) }
+    var filterSubscriptionUpdateInterval: Long
+        get() = s.filterSubscriptionUpdateInterval
+        set(v) = edit { it.copy(filterSubscriptionUpdateInterval = v) }
+    var filterSubscriptionLastUpdated: Long
+        get() = s.filterSubscriptionLastUpdated
+        set(v) = edit { it.copy(filterSubscriptionLastUpdated = v) }
+    var filterSubscriptionsInitialized: Boolean
+        get() = s.filterSubscriptionsInitialized
+        set(v) = edit { it.copy(filterSubscriptionsInitialized = v) }
+    var savedDataKiB: Long get() = s.savedDataKiB; set(v) = edit { it.copy(savedDataKiB = v) }
+    var lastCleanTime: Long get() = s.lastCleanTime; set(v) = edit { it.copy(lastCleanTime = v) }
+    var lastForegroundPaused: Long get() = s.lastForegroundPaused; set(v) = edit { it.copy(lastForegroundPaused = v) }
+    var lastHandledExit: Long get() = s.lastHandledExit; set(v) = edit { it.copy(lastHandledExit = v) }
+    var restorePromptPending: Boolean get() = s.restorePromptPending; set(v) = edit { it.copy(restorePromptPending = v) }
+    var suppressDecodedUrlCopyHint: Boolean
+        get() = s.suppressDecodedUrlCopyHint
+        set(v) = edit { it.copy(suppressDecodedUrlCopyHint = v) }
+    var videoGestures: Set<VideoGesture>
+        get() = s.videoGestures
+        set(v) = edit { it.copy(videoGestures = v) }
+
+    fun javascriptEnabled() = webFlags and WebFlags.JAVASCRIPT != 0L
+    fun imagesEnabled() = webFlags and WebFlags.IMAGES != 0L
+    var doNotTrack: Boolean get() = webFlags and WebFlags.DO_NOT_TRACK != 0L; set(value) { webFlags = flag(webFlags, WebFlags.DO_NOT_TRACK, value) }
+    var disableWebRtc: Boolean get() = webFlags and WebFlags.DISABLE_WEBRTC != 0L; set(value) { webFlags = flag(webFlags, WebFlags.DISABLE_WEBRTC, value) }
+    var doNotSellOrShare: Boolean get() = webFlags and WebFlags.DO_NOT_SELL_OR_SHARE != 0L; set(value) { webFlags = flag(webFlags, WebFlags.DO_NOT_SELL_OR_SHARE, value) }
+    var saveData: Boolean get() = webFlags and WebFlags.SAVE_DATA != 0L; set(value) { webFlags = flag(webFlags, WebFlags.SAVE_DATA, value) }
+    var webPageDebug: Boolean get() = webFlags and WebFlags.WEB_PAGE_DEBUG != 0L; set(value) { webFlags = flag(webFlags, WebFlags.WEB_PAGE_DEBUG, value) }
+    var safeBrowsing: Boolean get() = webFlags and WebFlags.DISABLE_SAFE_BROWSING == 0L; set(value) { webFlags = flag(webFlags, WebFlags.DISABLE_SAFE_BROWSING, !value) }
+    var adBlocking: Boolean get() = webFlags and WebFlags.AD_BLOCKING != 0L; set(value) { webFlags = flag(webFlags, WebFlags.AD_BLOCKING, value) }
+    var userAgentReduction: Boolean get() = webFlags and WebFlags.USER_AGENT_REDUCTION != 0L; set(value) { webFlags = flag(webFlags, WebFlags.USER_AGENT_REDUCTION, value) }
+    var showUndoCloseTab: Boolean get() = appFlags and AppFlags.SHOW_UNDO_CLOSE_TAB != 0; set(value) { appFlags = flag(appFlags, AppFlags.SHOW_UNDO_CLOSE_TAB, value) }
+    var showSnifferButton: Boolean get() = appFlags and AppFlags.SHOW_SNIFFER_BUTTON != 0; set(value) { appFlags = flag(appFlags, AppFlags.SHOW_SNIFFER_BUTTON, value) }
+    var disablePredictiveBack: Boolean get() = appFlags and AppFlags.DISABLE_PREDICTIVE_BACK != 0; set(value) { appFlags = flag(appFlags, AppFlags.DISABLE_PREDICTIVE_BACK, value) }
+    var disableCustomTabs: Boolean get() = appFlags and AppFlags.DISABLE_CUSTOM_TABS != 0; set(value) { appFlags = flag(appFlags, AppFlags.DISABLE_CUSTOM_TABS, value) }
+    var scriptsEnabled: Boolean get() = webFlags and WebFlags.DISABLE_SCRIPTS == 0L; set(value) { webFlags = flag(webFlags, WebFlags.DISABLE_SCRIPTS, !value) }
+    var allowUnsignedExtensions: Boolean get() = labFlags and LabFlags.ALLOW_UNSIGNED_EXTENSIONS != 0; set(value) { labFlags = flag(labFlags, LabFlags.ALLOW_UNSIGNED_EXTENSIONS, value) }
+    var readerConfirmation: Boolean get() = appFlags and AppFlags.READER_CONFIRMATION != 0; set(value) { appFlags = flag(appFlags, AppFlags.READER_CONFIRMATION, value) }
+    var experimentalAvailable: Boolean get() = labFlags and LabFlags.EXPERIMENTAL_AVAILABLE != 0; set(value) { labFlags = flag(labFlags, LabFlags.EXPERIMENTAL_AVAILABLE, value) }
+    var blurEffect: Boolean get() = labFlags and LabFlags.BLUR_EFFECT != 0; set(value) { labFlags = flag(labFlags, LabFlags.BLUR_EFFECT, value) }
+    var showSettingsBackground: Boolean get() = labFlags and LabFlags.SHOW_SETTINGS_BACKGROUND != 0; set(value) { labFlags = flag(labFlags, LabFlags.SHOW_SETTINGS_BACKGROUND, value) }
+
+    /** System=USER, Auto=FULL_SENSOR, Portrait, Landscape. */
+    fun resolvedScreenOrientation(): Int = when (screenOrientation) {
+        ScreenOrientation.AUTO -> ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+        ScreenOrientation.PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        ScreenOrientation.LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+        ScreenOrientation.SYSTEM -> ActivityInfo.SCREEN_ORIENTATION_USER
     }
-    private fun putEncodedString(key: String, value: String?) = putString(key, value?.let {
-        android.util.Base64.encodeToString(it.toByteArray(Charsets.UTF_8), android.util.Base64.DEFAULT)
-    })
-
-    fun javascriptEnabled() = webFlags and 8 != 0
-    fun imagesEnabled() = webFlags and 16 != 0
-    // w9.p/w9.a bit accessors used by the privacy and advanced settings fragments.
-    var doNotTrack: Boolean get() = webFlags and 128 != 0; set(value) { webFlags = if (value) webFlags or 128 else webFlags and 128.inv() }
-    var disableWebRtc: Boolean get() = webFlags and 536870912 != 0; set(value) { webFlags = if (value) webFlags or 536870912 else webFlags and 536870912.inv() }
-    var doNotSellOrShare: Boolean get() = webFlags and 65536 != 0; set(value) { webFlags = if (value) webFlags or 65536 else webFlags and 65536.inv() }
-    var saveData: Boolean get() = webFlags and 256 != 0; set(value) { webFlags = if (value) webFlags or 256 else webFlags and 256.inv() }
-    var webPageDebug: Boolean get() = webFlags and 4096 != 0; set(value) { webFlags = if (value) webFlags or 4096 else webFlags and 4096.inv() }
-    var safeBrowsing: Boolean get() = webFlags and 2097152 == 0; set(value) { webFlags = if (value) webFlags and 2097152.inv() else webFlags or 2097152 }
-    // z7.d and w9.p.g/I: ad blocking is webflag bit 1; appflag bit 512 is the undo toast.
-    var adBlocking: Boolean get() = webFlags and 1 != 0; set(value) { webFlags = flag(webFlags, 1, value) }
-    var showUndoCloseTab: Boolean get() = appFlags and 512 != 0; set(value) { appFlags = flag(appFlags, 512, value) }
-    var showSnifferButton: Boolean get() = appFlags and 4 != 0; set(value) { appFlags = flag(appFlags, 4, value) }
-    var disablePredictiveBack: Boolean get() = appFlags and 524288 != 0; set(value) { appFlags = flag(appFlags, 524288, value) }
-    var disableCustomTabs: Boolean get() = appFlags and 262144 != 0; set(value) { appFlags = flag(appFlags, 262144, value) }
-    var scriptsEnabled: Boolean get() = webFlags and 268435456 == 0; set(value) { webFlags = flag(webFlags, 268435456, !value) }
-    var scriptUpdateInterval: Long get() = getLong("updater_scripts", 0L); set(value) = putLong("updater_scripts", value)
-    var extensionsEnabled: Boolean get() = getBoolean("extensions_enabled", true); set(value) = putBoolean("extensions_enabled", value)
-    /** Extensions check for updates every day unless the user chooses otherwise. */
-    var extensionUpdateInterval: Long get() = getLong("updater_extensions", 86_400_000L); set(value) = putLong("updater_extensions", value)
-    var allowUnsignedExtensions: Boolean get() = labFlags and 8 != 0; set(value) { labFlags = flag(labFlags, 8, value) }
-    var readerConfirmation: Boolean get() = appFlags and 8192 != 0; set(value) { appFlags = flag(appFlags, 8192, value) }
-    var experimentalAvailable: Boolean get() = labFlags and 1 != 0; set(value) { labFlags = flag(labFlags, 1, value) }
-    var blurEffect: Boolean get() = labFlags and 2 != 0; set(value) { labFlags = flag(labFlags, 2, value) }
-    var showSettingsBackground: Boolean get() = labFlags and 4 != 0; set(value) { labFlags = flag(labFlags, 4, value) }
-    var edgeToEdgeStatusBar: Boolean get() = getBoolean("edge_to_edge_status_bar", false); set(value) = putBoolean("edge_to_edge_status_bar", value)
-
-    /** hb.c4.C4: System=USER, Auto=FULL_SENSOR, Portrait, Landscape. */
-    fun resolvedScreenOrientation(): Int = when (screenOrientation) { 2 -> 10; 3 -> 1; 4 -> 0; else -> 2 }
     val fontDirectory: File get() = appContext.getExternalFilesDir("font") ?: File(appContext.filesDir, "font")
     fun selectedTypeface(): Typeface = if (uiFont.isEmpty()) Typeface.DEFAULT else
         runCatching { Typeface.createFromFile(File(fontDirectory, File(uiFont).name)) }.getOrDefault(Typeface.DEFAULT)
 
-    /** z8.t1: put the chosen locale first while retaining the system fallback locales. */
     fun localizedContext(context: Context): Context {
         val tag = language?.takeIf(String::isNotEmpty) ?: return context
         val configuration = Configuration(context.resources.configuration)
-        // Shell.attachBaseContext leaves night mode unspecified in its locale override.
         configuration.uiMode = configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()
         val existing = configuration.locales.toLanguageTags().split(',').filter { it != tag }
         configuration.setLocales(LocaleList.forLanguageTags((listOf(tag) + existing).joinToString(",")))
         return context.createConfigurationContext(configuration)
     }
 
-    /** The exact portable-settings whitelist from w9.i and w9.k.D2/g1. */
-    fun exportSettings(): JSONObject = JSONObject().apply {
-        // w9.k.D2 reads the preference store. JSONObject's same-named methods
-        // would otherwise shadow these getters inside this apply receiver.
-        backupBooleanKeys.filter(values::contains).forEach { put(it, this@BrowserPreferences.getBoolean(it)) }
-        backupStringKeys.filter(values::contains).forEach { put(it, this@BrowserPreferences.getString(it)) }
-        backupIntKeys.filter(values::contains).forEach { put(it, this@BrowserPreferences.getInt(it)) }
-        backupLongKeys.filter(values::contains).forEach { put(it, this@BrowserPreferences.getLong(it)) }
-    }
+    /** Portable settings snapshot for backup archives & WebDAV/cloud sync. */
+    fun exportSettings(): JSONObject = SettingsMigration.exportPortableSettings(s)
 
-    fun importSettings(json: JSONObject) {
-        values.edit {
-            backupBooleanKeys.filter { !json.isNull(it) }
-                .forEach { putBoolean(it, json.optBoolean(it)) }
-            backupStringKeys.filter { !json.isNull(it) }
-                .forEach { putString(it, RemovedFeatureMigration.normalizeString(it, json.optString(it))) }
-            backupIntKeys.filter { !json.isNull(it) }.forEach { putInt(it, RemovedFeatureMigration.normalizeInt(it, json.optInt(it))) }
-            backupLongKeys.filter { !json.isNull(it) }.forEach { putLong(it, json.optLong(it)) }
-        }
-    }
+    fun importSettings(json: JSONObject) = edit { cur -> SettingsMigration.importPortableSettings(json, cur) }
 
-    /** Resolve the selected z9 search provider and append a URL-encoded query exactly once. */
+    /** Resolve the selected search provider and append a URL-encoded query exactly once. */
     fun effectiveSearchUrl(query: String? = null): String {
-        val desktop = webFlags and 2048 != 0 // w9.p.l(), used by w9.k.X0()
-        val template = dev.ujhhgtg.via.search.BuiltinSearchProviders.resolveTemplate(searchMode, desktop, searchUrl)
+        val desktop = webFlags and WebFlags.DESKTOP_MODE != 0L
+        val template = dev.ujhhgtg.via.search.BuiltinSearchProviders.resolveTemplate(searchProvider, desktop, searchUrl)
         if (query == null) return template
-        // i6.g0.h: replace the first placeholder in priority %@, %s, %S; otherwise append.
         if (query.isEmpty() || template.isEmpty()) return query
-        val encoded = java.net.URLEncoder.encode(query.trim(), "UTF-8").replace("+", "%20")
+        val encoded = URLEncoder.encode(query.trim(), "UTF-8").replace("+", "%20")
         val index = listOf("%@", "%s", "%S").map(template::indexOf).firstOrNull { it >= 0 } ?: -1
         if (index == 0 && template.length == 2) return query
         return if (index >= 0) template.substring(0, index) + encoded + template.substring(index + 2) else template + encoded
     }
+
     private fun flag(value: Int, mask: Int, enabled: Boolean) = if (enabled) value or mask else value and mask.inv()
-
-    companion object {
-        private val backupBooleanKeys = arrayOf("nightcss", "nightnobgdim", "edge_to_edge_status_bar")
-        private val backupIntKeys = arrayOf("appflag", "webflag", "fullscreenmode", "search2", "textsize", "uachoice", "screenOrientation", "keyback", "keyforward", "keyhome", "keytab", "keymenu", "gesturetoolbarleft", "gesturetoolbarright", "urlbox", "appui2", "logochioce", "urlbarcolor", "fab", "restoreclosedtabs", "cleardata2", "cleardataonexit2", "version", "nightfilter", "bookmarksorder", "favinfo", "logoinfo2", "searchinfo", "custominfo", "searchsuggestion", "readertextsize", "readerthemecolor", "videoorientation", "bookmarksviewmode", "labflag", "duachoice", "webflag2")
-        private val backupLongKeys = arrayOf("updater_filter_subscriptions", "updater_scripts")
-        private val backupStringKeys = arrayOf("home", "searchurl", "uastring", "csstheme", "taghome", "dlmanager", "language", "videoplayer", "displayedmenus", "readercustomcss", "searchtoolbardisabled", "duastring", "searchtoolbarorder", "hiddenmenus", "searchshortcuts")
-    }
-
-    private fun int(key: String, default: Int) = if (key.isEmpty()) default else RemovedFeatureMigration.normalizeInt(key, values.getInt(key, default))
-    private fun string(key: String, default: String?) = if (key.isEmpty()) default else RemovedFeatureMigration.normalizeString(key, values.getString(key, default))
+    private fun flag(value: Long, mask: Long, enabled: Boolean) = if (enabled) value or mask else value and mask.inv()
 }

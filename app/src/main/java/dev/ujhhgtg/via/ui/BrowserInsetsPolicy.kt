@@ -59,7 +59,8 @@ object BrowserInsetsPolicy {
         val hasTopToolbar: Boolean,
         val hasBottomToolbar: Boolean,
         val fullscreen: Boolean,
-        val edgeToEdgeStatusBar: Boolean,
+        /** True when the active page declares `viewport-fit=cover` and uses CSS `safe-area-inset-top`. */
+        val pageSupportsTopSafeArea: Boolean,
         val engine: EngineInsets,
         /** Current visible height of the top chrome in px; null means full occlusion when [hasTopToolbar] else 0. */
         val topOcclusion: Int? = null,
@@ -115,7 +116,7 @@ object BrowserInsetsPolicy {
                 webStatusTop = if (input.engine.systemBarsInFullscreen) remainingStatusTop else 0
                 webCutoutTop = remainingCutoutTop
             }
-            input.edgeToEdgeStatusBar && input.engine.systemBarsInNonFullscreen -> {
+            input.pageSupportsTopSafeArea && input.engine.systemBarsInNonFullscreen -> {
                 contentTop = 0
                 webStatusTop = remainingStatusTop
                 webCutoutTop = remainingCutoutTop
@@ -208,7 +209,7 @@ object BrowserInsetsPolicy {
 
         val minContentTop = when {
             input.fullscreen -> 0
-            input.edgeToEdgeStatusBar && input.engine.systemBarsInNonFullscreen -> 0
+            input.pageSupportsTopSafeArea && input.engine.systemBarsInNonFullscreen -> 0
             else -> maxOf(input.statusBar.top, input.cutout.top)
         }
         val minContentBottom = when {

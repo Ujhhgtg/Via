@@ -13,7 +13,10 @@ import io.ktor.client.statement.bodyAsChannel
 import io.ktor.http.HttpStatusCode
 import io.ktor.utils.io.jvm.javaio.copyTo
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.io.InputStream
 import java.io.InputStreamReader
 import java.io.PushbackInputStream
@@ -35,18 +38,38 @@ class ScriptResources(private val directory: File) {
         return complete
     }
 
-    /** p5.a.K only downloads HTTP resources; inline data requires no cache file. */
+    /** Downloads HTTP dependencies atomically (temp file + fsync + SRI verification + rename), with CDN fallback retries. */
     suspend fun ensure(url: String): Boolean {
         if (!url.startsWith("http", true)) return true
         val target = cacheFile(url) ?: return false
-        // Confirmed in smali p5/b.W: this is intentionally the original '<' comparison.
-        if (target.exists() && target.length() > 0 && target.lastModified() < System.currentTimeMillis() - FIFTEEN_DAYS) return true
-        val temporary = File(directory, target.name + ".tmp")
-        val downloaded = try { download(url, temporary) || download(fallbackUrl(url) ?: url, temporary) }
-            catch (error: CancellationException) { temporary.delete(); throw error }
-        if (!downloaded) { temporary.delete(); return false }
-        if (target.exists() && !target.deleteRecursively()) return false
-        return temporary.renameTo(target)
+        if (target.exists() && target.length() > 0 &&
+            target.lastModified() > System.currentTimeMillis() - FIFTEEN_DAYS &&
+            validFile(url, target)
+        ) {
+            return true
+        }
+        if (!directory.isDirectory && !directory.mkdirs() && !directory.isDirectory) return false
+        val temporary = runCatching { File.createTempFile("${target.name}.", ".tmp", directory) }.getOrNull() ?: return false
+        try {
+            var currentUrl = url
+            for (attempt in 0 until 3) {
+                if (attempt > 0) {
+                    delay(1_000L)
+                    fallbackUrl(currentUrl)?.let { currentUrl = it }
+                }
+                if (download(currentUrl, temporary) && validFile(url, temporary)) {
+                    if (target.exists() && !target.delete()) {
+                        // On POSIX renameTo overwrites atomically; continue if delete wasn't needed.
+                    }
+                    if (temporary.renameTo(target)) return true
+                }
+            }
+            return false
+        } catch (error: CancellationException) {
+            throw error
+        } finally {
+            if (temporary.exists()) temporary.delete()
+        }
     }
 
     /** Cached dependency source; file reads retain s5.b.i's newline normalization. */
@@ -119,7 +142,13 @@ class ScriptResources(private val directory: File) {
                 timeout { connectTimeoutMillis = 10_000; socketTimeoutMillis = 30_000 }
             }.execute { response ->
                 if (response.status != HttpStatusCode.OK) false
-                else { target.outputStream().use { output -> response.bodyAsChannel().copyTo(output) }; true }
+                else {
+                    FileOutputStream(target).use { output ->
+                        response.bodyAsChannel().copyTo(output)
+                        runCatching { output.fd.sync() }
+                    }
+                    true
+                }
             }
         } catch (error: CancellationException) { throw error } catch (_: Exception) { false }
     }
@@ -181,9 +210,25 @@ class ScriptResources(private val directory: File) {
 
         private fun dataText(url: String): String? = dataBytes(url)?.toString(Charsets.UTF_8)
 
+        private fun validFile(url: String, file: File): Boolean {
+            val spec = integrity(url) ?: return true
+            return runCatching {
+                val digest = MessageDigest.getInstance(spec.first)
+                FileInputStream(file).use { input ->
+                    val buf = ByteArray(8192)
+                    while (true) {
+                        val read = input.read(buf)
+                        if (read <= 0) break
+                        digest.update(buf, 0, read)
+                    }
+                }
+                hex(digest.digest()).equals(spec.second, ignoreCase = true)
+            }.getOrDefault(false)
+        }
+
         private fun valid(url: String, bytes: ByteArray): Boolean {
             val integrity = integrity(url) ?: return true
-            return runCatching { hex(MessageDigest.getInstance(integrity.first).digest(bytes)).equals(integrity.second, true) }.getOrDefault(true)
+            return runCatching { hex(MessageDigest.getInstance(integrity.first).digest(bytes)).equals(integrity.second, true) }.getOrDefault(false)
         }
 
         private fun integrity(url: String): Pair<String, String>? {

@@ -13,6 +13,7 @@ import dev.ujhhgtg.via.data.BrowserPreferences
 import dev.ujhhgtg.via.data.FavoritesRepository
 import dev.ujhhgtg.via.data.HistoryRepository
 import dev.ujhhgtg.via.data.SessionRepository
+import dev.ujhhgtg.via.data.settings.ClearDataCategory
 import dev.ujhhgtg.via.home.HomeDesign
 import dev.ujhhgtg.via.home.HomeIcons
 import dev.ujhhgtg.via.common.applicationIoScope
@@ -31,40 +32,41 @@ class BrowserDataCleaner(context: Context, private val database: BrowserDatabase
      * call this from finish/onDestroy, and never waits for the worker jobs to finish.
      */
     fun clearOnBrowserCreated(now: Long = System.currentTimeMillis()) {
-        var mask = preferences.clearDataOnExit
-        if (now - preferences.getLong("lastcleantime", now) >= CACHE_CLEAN_INTERVAL) mask = mask or CACHE
-        clear(mask, manual = false, now = now)
+        var categories = preferences.clearDataOnExit
+        val lastClean = preferences.lastCleanTime.takeIf { it != 0L } ?: now
+        if (now - lastClean >= CACHE_CLEAN_INTERVAL) categories = categories + ClearDataCategory.CACHE
+        clear(categories, manual = false, now = now)
     }
 
     /** h0.a: persists the selection and returns whether the original completion toast is due. */
-    fun clearManual(mask: Int, onHistoryChanged: () -> Unit = {}): Boolean {
-        clear(mask, manual = true, now = System.currentTimeMillis())
-        if (mask and HISTORY != 0) {
+    fun clearManual(categories: Set<ClearDataCategory>, onHistoryChanged: () -> Unit = {}): Boolean {
+        clear(categories, manual = true, now = System.currentTimeMillis())
+        if (ClearDataCategory.HISTORY in categories) {
             GeneratedDocumentState.mark(GeneratedDocumentState.HISTORY)
             onHistoryChanged() // w9.n.u(true), manual clearing only.
         }
-        preferences.clearData = mask
-        return mask and ALL != 0
+        preferences.clearData = categories
+        return categories.isNotEmpty()
     }
 
-    private fun clear(mask: Int, manual: Boolean, now: Long) {
-        if (mask and CACHE != 0) {
+    private fun clear(categories: Set<ClearDataCategory>, manual: Boolean, now: Long) {
+        if (ClearDataCategory.CACHE in categories) {
             engine.clearCache(context)
-            preferences.putLong("lastcleantime", now)
+            preferences.lastCleanTime = now
             // h0.c receives a null monkey repository at startup; h0.a receives it from both manual entry points.
             if (manual) ScriptStore(context).use { ScriptResources(context).cleanup(it.list()) }
         }
-        if (mask and FORM_DATA != 0) engine.clearFormData(context)
-        if (mask and HISTORY != 0) background {
+        if (ClearDataCategory.FORM_DATA in categories) engine.clearFormData(context)
+        if (ClearDataCategory.HISTORY in categories) background {
             HistoryRepository(database).clear()
             externalDirectory("favicons").deleteRecursively()
             externalDirectory("opened").deleteRecursively()
             HomeIcons.clearMemory()
         }
-        if (mask and CLOSED_TABS != 0) background { clearClosedTabs() }
-        if (mask and STORAGE != 0) engine.clearStorage(context)
-        if (mask and COOKIES != 0) background { engine.clearCookies(context) }
-        if (mask and APP_CACHE != 0) {
+        if (ClearDataCategory.CLOSED_TABS in categories) background { clearClosedTabs() }
+        if (ClearDataCategory.STORAGE in categories) engine.clearStorage(context)
+        if (ClearDataCategory.COOKIES in categories) background { engine.clearCookies(context) }
+        if (ClearDataCategory.APP_CACHE in categories) {
             background {
                 listOfNotNull(context.cacheDir, context.externalCacheDir, context.codeCacheDir,
                     File(context.filesDir, "chunks"), context.getExternalFilesDir("chunks")).forEach { it.deleteRecursively() }
@@ -125,14 +127,6 @@ class BrowserDataCleaner(context: Context, private val database: BrowserDatabase
     }
 
     companion object {
-        const val CACHE = 1
-        const val FORM_DATA = 2
-        const val HISTORY = 4
-        const val STORAGE = 8
-        const val COOKIES = 16
-        const val APP_CACHE = 32
-        const val CLOSED_TABS = 64
-        private const val ALL = 127
         private const val CACHE_CLEAN_INTERVAL = 432_000_000L
     }
 }

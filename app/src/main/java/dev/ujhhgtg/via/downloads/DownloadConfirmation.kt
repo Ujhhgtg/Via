@@ -3,10 +3,11 @@ package dev.ujhhgtg.via.downloads
 import android.app.Activity
 import android.webkit.URLUtil
 import android.widget.EditText
-import dev.ujhhgtg.via.ui.ViaToast
 import dev.ujhhgtg.via.R
-import dev.ujhhgtg.via.data.BrowserPreferences
 import dev.ujhhgtg.via.common.LocalNetworkAccess
+import dev.ujhhgtg.via.data.BrowserPreferences
+import dev.ujhhgtg.via.ui.ViaToast
+import dev.ujhhgtg.via.ui.screens.downloads.DownloadConfirmationDialog
 import dev.ujhhgtg.via.ui.dialog.ViaDialog
 
 /** Original mark.via.download.m/e.xml confirmation and b1.q4 manual entry. */
@@ -36,11 +37,32 @@ object DownloadConfirmation {
         return dialog
     }
 
-    fun show(activity: Activity, coordinator: DownloadCoordinator, request: DownloadRequest, totalSize: Long = 0,
-        onRequest: ((DownloadRequest) -> Unit)? = null, onStarted: ((Long) -> Unit)? = null): DownloadConfirmationFragment = DownloadConfirmationFragment.newInstance(request, totalSize).also { dialog ->
-        dialog.onStarted = onStarted
-        dialog.onRequest = onRequest
-        dialog.show((activity as androidx.fragment.app.FragmentActivity).supportFragmentManager, "DownloadConfirmation")
+    fun show(
+        activity: Activity,
+        coordinator: DownloadCoordinator,
+        request: DownloadRequest,
+        totalSize: Long = 0,
+        onRequest: ((DownloadRequest) -> Unit)? = null,
+        onStarted: ((Long) -> Unit)? = null,
+    ) {
+        ViaDialog.resolveHost(activity)?.show { dismiss ->
+            DownloadConfirmationDialog(
+                initialRequest = request,
+                initialLength = totalSize,
+                onDismiss = dismiss,
+                onConfirm = { confirmed ->
+                    if (onRequest != null) {
+                        onRequest(confirmed)
+                    } else {
+                        enqueue(activity) {
+                            val id = coordinator.enqueue(confirmed)
+                            if (id > 0) onStarted?.invoke(id)
+                            id
+                        }
+                    }
+                },
+            )
+        }
     }
 
     internal fun selectBaseName(edit: EditText) {

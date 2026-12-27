@@ -1,50 +1,96 @@
 package dev.ujhhgtg.via.data
 
-import android.content.ContentValues
-import android.database.Cursor
-import android.database.sqlite.SQLiteDatabase
+import androidx.sqlite.db.SimpleSQLiteQuery
+import dev.ujhhgtg.via.data.db.BookmarkFolderEntity
+import dev.ujhhgtg.via.data.db.BookmarkItemEntity
+import dev.ujhhgtg.via.data.db.FavoriteEntity
+import dev.ujhhgtg.via.data.db.HistoryEntryEntity
+import dev.ujhhgtg.via.data.db.SessionTabEntity
+import dev.ujhhgtg.via.data.db.SiteConfigurationEntity
+import dev.ujhhgtg.via.data.settings.SiteFlags
+import dev.ujhhgtg.via.data.settings.SitePermissionMode
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.TimeZone
 import java.util.UUID
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 
-@Suppress("UnusedReceiverParameter")
-private fun SQLiteDatabase.inMarks(count: Int) = List(count) { "?" }.joinToString(",", "(", ")")
+private fun BookmarkItemEntity.toModel() = BookmarkItem(id, url, title, folderId, ordering, lastUpdatedAt, createdAt)
+private fun BookmarkFolderEntity.toModel() = BookmarkFolder(id, title, parentFolderId, ordering, createdAt, lastUpdatedAt)
+private fun HistoryEntryEntity.toModel() = HistoryEntry(id, url, title, updatedAt)
+private fun FavoriteEntity.toModel() = Favorite(id, url, title, ordering, updatedAt, createdAt)
+private fun SiteConfigurationEntity.toModel() = SiteConfiguration(domain, data)
+private fun SessionTabEntity.toModel() = SessionTab(id, url, title, filePath, flags, lastVisitedAt)
+
+data class DeletedBookmarks(
+    val folders: List<BookmarkFolder>,
+    val items: List<BookmarkItem>,
+) {
+    val isEmpty: Boolean get() = folders.isEmpty() && items.isEmpty()
+}
 
 class BookmarkRepository(private val db: BrowserDatabase) {
-    private val itemColumns = arrayOf("_id", "url", "title", "folder_id", "ordering", "last_updated_at", "created_at")
-    private val folderColumns = arrayOf("_id", "title", "parent_folder_id", "ordering", "created_at", "last_updated_at")
-    private fun Cursor.item() = BookmarkItem(getString(0), getString(1), getString(2), getString(3).orEmpty(), getInt(4), getLong(5), getLong(6))
-    private fun Cursor.folder() = BookmarkFolder(getString(0), getString(1), getString(2).orEmpty(), getInt(3), getLong(4), getLong(5))
+    private val dao get() = db.room.bookmarkDao()
 
-    fun listItems(folderId: String? = null, limit: Int = 0): List<BookmarkItem> = db.readableDatabase.query("bookmark_items", itemColumns, folderId?.let { "folder_id = ?" }, folderId?.let { arrayOf(it) }, null, null, "ordering", if (limit > 0) limit.toString() else null).use { c -> buildList { while (c.moveToNext()) add(c.item()) } }
-    fun listFolders(parentFolderId: String? = null): List<BookmarkFolder> = db.readableDatabase.query("bookmark_folders", folderColumns, parentFolderId?.let { "parent_folder_id = ?" }, parentFolderId?.let { arrayOf(it) }, null, null, "ordering", null).use { c -> buildList { while (c.moveToNext()) add(c.folder()) } }
-    fun findItem(id: String): BookmarkItem? = db.readableDatabase.query("bookmark_items", itemColumns, "_id = ?", arrayOf(id), null, null, null, "1").use { if (it.moveToFirst()) it.item() else null }
-    fun findFolder(id: String): BookmarkFolder? = db.readableDatabase.query("bookmark_folders", folderColumns, "_id = ?", arrayOf(id), null, null, null, "1").use { if (it.moveToFirst()) it.folder() else null }
+    fun listItems(folderId: String? = null, limit: Int = 0): List<BookmarkItem> {
+        val rows = when {
+            folderId == null && limit > 0 -> dao.listAllItemsLimited(limit)
+            folderId == null -> dao.listAllItems()
+            limit > 0 -> dao.listItemsInFolderLimited(folderId, limit)
+            else -> dao.listItemsInFolder(folderId)
+        }
+        return rows.map(BookmarkItemEntity::toModel)
+    }
+
+    fun listFolders(parentFolderId: String? = null): List<BookmarkFolder> {
+        val rows = if (parentFolderId == null) dao.listAllFolders() else dao.listFoldersInParent(parentFolderId)
+        return rows.map(BookmarkFolderEntity::toModel)
+    }
+
+    fun observeChanges(): Flow<Unit> = combine(dao.observeAllItems(), dao.observeAllFolders()) { _, _ -> }
+
+    fun observeFolders(): Flow<List<BookmarkFolder>> =
+        dao.observeAllFolders().map { it.map(BookmarkFolderEntity::toModel) }
+
+    fun findItem(id: String): BookmarkItem? = dao.findItem(id)?.toModel()
+    fun findFolder(id: String): BookmarkFolder? = dao.findFolder(id)?.toModel()
+
     fun findByUrl(url: String): BookmarkItem? {
         if (url.isEmpty() || url.length > 1048576) return null
-        val variants = urlLookupVariants(url)
-        return db.readableDatabase.query("bookmark_items", itemColumns, "url IN ${db.readableDatabase.inMarks(variants.size)}", variants, null, null, "ordering", "1").use { if (it.moveToFirst()) it.item() else null }
+        return dao.findByUrls(urlLookupVariants(url).toList())?.toModel()
     }
 
     fun save(item: BookmarkItem): Boolean {
         if (item.id.isEmpty() || item.url.isEmpty() || item.url.length > 1048576) return false
         val now = System.currentTimeMillis() / 1000
-        val v = ContentValues().apply {
-            put("_id", item.id); put("url", item.url); put("title", item.title); put("folder_id", item.folderId); put("ordering", item.ordering)
-            put("last_updated_at", item.lastUpdatedAt.takeIf { it != 0L } ?: now); put("created_at", item.createdAt.takeIf { it != 0L } ?: now)
-        }
-        return db.writableDatabase.insertWithOnConflict("bookmark_items", null, v, SQLiteDatabase.CONFLICT_REPLACE) != -1L
+        return dao.upsertItem(
+            BookmarkItemEntity(
+                id = item.id,
+                url = item.url,
+                title = item.title,
+                folderId = item.folderId,
+                ordering = item.ordering,
+                lastUpdatedAt = item.lastUpdatedAt.takeIf { it != 0L } ?: now,
+                createdAt = item.createdAt.takeIf { it != 0L } ?: now,
+            ),
+        ) != -1L
     }
 
     fun saveFolder(folder: BookmarkFolder): Boolean {
         if (folder.id.isEmpty()) return false
         val now = System.currentTimeMillis() / 1000
-        val v = ContentValues().apply {
-            put("_id", folder.id); put("title", folder.title); put("parent_folder_id", folder.parentFolderId); put("ordering", folder.ordering)
-            put("created_at", folder.createdAt.takeIf { it != 0L } ?: now); put("last_updated_at", folder.lastUpdatedAt.takeIf { it != 0L } ?: now)
-        }
-        return db.writableDatabase.insertWithOnConflict("bookmark_folders", null, v, SQLiteDatabase.CONFLICT_REPLACE) != -1L
+        return dao.upsertFolder(
+            BookmarkFolderEntity(
+                id = folder.id,
+                title = folder.title,
+                parentFolderId = folder.parentFolderId,
+                ordering = folder.ordering,
+                createdAt = folder.createdAt.takeIf { it != 0L } ?: now,
+                lastUpdatedAt = folder.lastUpdatedAt.takeIf { it != 0L } ?: now,
+            ),
+        ) != -1L
     }
 
     fun addFolder(title: String, parentFolderId: String = "", ordering: Int = nextFolderOrder(parentFolderId)): BookmarkFolder {
@@ -52,18 +98,84 @@ class BookmarkRepository(private val db: BrowserDatabase) {
         return BookmarkFolder(UUID.randomUUID().toString(), title, parentFolderId, ordering, now, now).also { saveFolder(it) }
     }
 
-    fun deleteItems(vararg ids: String): Int = if (ids.isEmpty()) 0 else db.writableDatabase.delete("bookmark_items", "_id IN ${db.writableDatabase.inMarks(ids.size)}", ids)
-    fun deleteByUrl(url: String): Boolean = db.writableDatabase.delete("bookmark_items", "url = ?", arrayOf(url)) > 0
+    fun deleteItems(vararg ids: String): Int = if (ids.isEmpty()) 0 else dao.deleteItems(ids.toList())
+    fun deleteByUrl(url: String): Boolean = dao.deleteByUrl(url) > 0
 
-    /** Folder removal includes descendants and their bookmarks (o9/e.p). */
+    /** Folder removal includes descendants and their bookmarks. */
     fun deleteFolders(vararg ids: String): Int {
         val descendants = ids.flatMap { descendantFolderIds(it) }.distinct().filter(String::isNotEmpty)
         if (descendants.isEmpty()) return 0
-        return db.writableDatabase.transaction {
-            val args = descendants.toTypedArray()
-            val where = db.writableDatabase.inMarks(args.size)
-            db.writableDatabase.delete("bookmark_items", "folder_id IN $where", args)
-            db.writableDatabase.delete("bookmark_folders", "_id IN $where", args)
+        return db.room.runInTransaction<Int> {
+            dao.deleteItemsInFolders(descendants)
+            dao.deleteFolders(descendants)
+        }
+    }
+
+    /** Atomically snapshot and remove the requested bookmark items and folders (including descendants). */
+    fun deleteWithBackup(
+        itemIds: Collection<String> = emptyList(),
+        folderIds: Collection<String> = emptyList(),
+    ): DeletedBookmarks {
+        val cleanItemIds = itemIds.filter(String::isNotEmpty).distinct()
+        val cleanFolderIds = folderIds.filter(String::isNotEmpty).distinct()
+        if (cleanItemIds.isEmpty() && cleanFolderIds.isEmpty()) return DeletedBookmarks(emptyList(), emptyList())
+        return db.room.runInTransaction<DeletedBookmarks> {
+            val allFolderIds = cleanFolderIds.flatMap { descendantFolderIds(it) }.distinct().filter(String::isNotEmpty)
+            val folders = allFolderIds.chunked(900).flatMap { dao.listFoldersByIds(it) }.map(BookmarkFolderEntity::toModel)
+            val itemMap = LinkedHashMap<String, BookmarkItem>()
+            allFolderIds.chunked(900).flatMap { dao.listItemsInFolders(it) }.forEach { itemMap[it.id] = it.toModel() }
+            cleanItemIds.chunked(900).flatMap { dao.listItemsByIds(it) }.forEach { itemMap[it.id] = it.toModel() }
+            allFolderIds.chunked(900).forEach { batch ->
+                dao.deleteItemsInFolders(batch)
+                dao.deleteFolders(batch)
+            }
+            cleanItemIds.chunked(900).forEach { batch -> dao.deleteItems(batch) }
+            DeletedBookmarks(folders, itemMap.values.toList())
+        }
+    }
+
+    fun deleteByUrlWithBackup(url: String): DeletedBookmarks {
+        if (url.isEmpty()) return DeletedBookmarks(emptyList(), emptyList())
+        return db.room.runInTransaction<DeletedBookmarks> {
+            val items = dao.listItemsByUrl(url).map(BookmarkItemEntity::toModel)
+            if (items.isNotEmpty()) dao.deleteByUrl(url)
+            DeletedBookmarks(emptyList(), items)
+        }
+    }
+
+    fun restore(backup: DeletedBookmarks): Int {
+        if (backup.isEmpty) return 0
+        return db.room.runInTransaction<Int> {
+            backup.folders.chunked(900).forEach { batch ->
+                dao.upsertFolders(
+                    batch.map {
+                        BookmarkFolderEntity(
+                            id = it.id,
+                            title = it.title,
+                            parentFolderId = it.parentFolderId,
+                            ordering = it.ordering,
+                            createdAt = it.createdAt,
+                            lastUpdatedAt = it.lastUpdatedAt,
+                        )
+                    },
+                )
+            }
+            backup.items.chunked(900).forEach { batch ->
+                dao.upsertItems(
+                    batch.map {
+                        BookmarkItemEntity(
+                            id = it.id,
+                            url = it.url,
+                            title = it.title,
+                            folderId = it.folderId,
+                            ordering = it.ordering,
+                            lastUpdatedAt = it.lastUpdatedAt,
+                            createdAt = it.createdAt,
+                        )
+                    },
+                )
+            }
+            backup.folders.size + backup.items.size
         }
     }
 
@@ -84,9 +196,22 @@ class BookmarkRepository(private val db: BrowserDatabase) {
         val q = query.trim()
         if (q.isEmpty()) return listItems(folderId, limit)
         val (search, args) = searchSelection(q)
-        val folders = folderId?.takeIf(String::isNotEmpty)?.let { descendantFolderIds(it).toTypedArray() }
-        val where = if (folders == null) search else "folder_id IN ${db.readableDatabase.inMarks(folders.size)} AND ($search)"
-        return db.readableDatabase.query("bookmark_items", itemColumns, where, if (folders == null) args else folders + args, null, null, "ordering", if (limit > 0) limit.toString() else null).use { c -> buildList { while (c.moveToNext()) add(c.item()) } }
+        val folders = folderId?.takeIf(String::isNotEmpty)?.let { descendantFolderIds(it) }
+        val where = if (folders == null) {
+            search
+        } else {
+            val marks = folders.joinToString(",", "(", ")") { "?" }
+            "folder_id IN $marks AND ($search)"
+        }
+        val sql = buildString {
+            append("SELECT * FROM bookmark_items WHERE ")
+            append(where)
+            append(" ORDER BY ordering ASC")
+            if (limit > 0) append(" LIMIT $limit")
+        }
+        val bindArgs: Array<Any> = if (folders == null) args.map { it as Any }.toTypedArray()
+        else (folders + args.toList()).map { it as Any }.toTypedArray()
+        return dao.searchItemsRaw(SimpleSQLiteQuery(sql, bindArgs)).map(BookmarkItemEntity::toModel)
     }
 
     fun searchFolders(query: String, parentFolderId: String = ""): List<BookmarkFolder> {
@@ -102,31 +227,35 @@ class BookmarkRepository(private val db: BrowserDatabase) {
     fun moveFolder(id: String, parentFolderId: String): Boolean {
         val folder = findFolder(id) ?: return false
         return parentFolderId !in descendantFolderIds(id) &&
-                saveFolder(folder.copy(parentFolderId = parentFolderId, ordering = nextFolderOrder(parentFolderId), lastUpdatedAt = System.currentTimeMillis() / 1000))
+            saveFolder(folder.copy(parentFolderId = parentFolderId, ordering = nextFolderOrder(parentFolderId), lastUpdatedAt = System.currentTimeMillis() / 1000))
     }
 
-    fun reorderItems(ids: List<String>) = db.writableDatabase.transaction {
-        ids.forEachIndexed { index, id -> db.writableDatabase.update("bookmark_items", ContentValues().apply { put("ordering", index) }, "_id = ?", arrayOf(id)) }
+    fun reorderItems(ids: List<String>) = db.room.runInTransaction {
+        ids.forEachIndexed { index, id -> dao.updateItemOrder(id, index) }
     }
-    fun reorderFolders(ids: List<String>) = db.writableDatabase.transaction {
-        ids.forEachIndexed { index, id -> db.writableDatabase.update("bookmark_folders", ContentValues().apply { put("ordering", index) }, "_id = ?", arrayOf(id)) }
+
+    fun reorderFolders(ids: List<String>) = db.room.runInTransaction {
+        ids.forEachIndexed { index, id -> dao.updateFolderOrder(id, index) }
     }
+
     fun childCounts(): Map<String, Int> {
         val counts = mutableMapOf<String, Int>()
         listItems().forEach { counts[it.folderId] = (counts[it.folderId] ?: 0) + 1 }
         listFolders().forEach { counts[it.parentFolderId] = (counts[it.parentFolderId] ?: 0) + 1 }
         return counts
     }
-    fun clear(): Int = db.writableDatabase.transaction {
-        db.writableDatabase.delete("bookmark_items", null, null) + db.writableDatabase.delete("bookmark_folders", null, null)
+
+    fun clear(): Int = db.room.runInTransaction<Int> {
+        dao.clearItems() + dao.clearFolders()
     }
+
     fun exportHtml(output: OutputStream): Int = BookmarkHtml.write(output, BookmarkCollection(listFolders(), listItems()))
     fun importHtml(input: InputStream, replace: Boolean = false): Int = importCollection(BookmarkHtml.read(input), replace)
 
     /** Merge folders by title under the same parent, replacing bookmarks with matching URLs. */
     fun importCollection(bookmarks: BookmarkCollection, replace: Boolean = false): Int {
         if (bookmarks.folders.isEmpty() && bookmarks.items.isEmpty()) return 0
-        return db.writableDatabase.transaction {
+        return db.room.runInTransaction<Int> {
             if (replace) clear()
             val existing = listFolders().toMutableList()
             val remap = mutableMapOf("" to "")
@@ -152,94 +281,186 @@ class BookmarkRepository(private val db: BrowserDatabase) {
             count
         }
     }
+
+    fun createItemReplacingUrl(url: String, title: String, folderId: String, nowSeconds: Long): BookmarkItem? {
+        if (url.isEmpty() || url.length > 1048576) return null
+        return db.room.runInTransaction<BookmarkItem?> {
+            dao.deleteByUrl(url)
+            val order = (dao.maxItemOrderInFolder(folderId) ?: 0) + 1
+            val created = BookmarkItem(UUID.randomUUID().toString(), url, title, folderId, order, nowSeconds, nowSeconds)
+            if (save(created)) created else null
+        }
+    }
+
+    fun nextGlobalFolderOrder(): Int = (dao.maxFolderOrder() ?: 0) + 1
+
     private fun nextItemOrder(folderId: String) = (listItems(folderId).maxOfOrNull { it.ordering } ?: 0) + 1
     private fun nextFolderOrder(parent: String) = (listFolders(parent).maxOfOrNull { it.ordering } ?: 0) + 1
 }
 
 class HistoryRepository(private val db: BrowserDatabase) {
-    private val columns = arrayOf("id", "url", "title", "updated_at")
-    private fun Cursor.entry() = HistoryEntry(getInt(0), getString(1), getString(2), getLong(3))
+    private val dao get() = db.room.historyDao()
+
     fun list(limit: Int = 0): List<HistoryEntry> = page(0, limit)
-    fun page(offset: Int, limit: Int): List<HistoryEntry> = db.readableDatabase.query("history", columns, null, null, null, null, "updated_at DESC", if (limit > 0) "${offset.coerceAtLeast(0)},$limit" else null).use { c -> buildList { while (c.moveToNext()) add(c.entry()) } }
-    fun record(url: String, title: String?): Boolean {
-        return url.isNotBlank() && importEntries(listOf(HistoryEntry(0, url, title, System.currentTimeMillis() / 1000))) > 0
+    fun observeChanges(): Flow<Unit> = dao.observeCount().map { }
+    fun page(offset: Int, limit: Int): List<HistoryEntry> {
+        val rows = if (limit > 0) dao.page(offset.coerceAtLeast(0), limit) else dao.listAll()
+        return rows.map(HistoryEntryEntity::toModel)
     }
+
+    fun record(url: String, title: String?): Boolean =
+        url.isNotBlank() && importEntries(listOf(HistoryEntry(0, url, title, System.currentTimeMillis() / 1000))) > 0
+
     fun visited(urls: Array<String>): BooleanArray {
         if (urls.isEmpty()) return BooleanArray(0)
         val distinct = urls.filter(String::isNotBlank).distinct()
         if (distinct.isEmpty()) return BooleanArray(urls.size)
         val found = HashSet<String>()
-        distinct.chunked(900).forEach { batch ->
-            val marks = batch.joinToString(",", "(", ")") { "?" }
-            db.readableDatabase.query("history", arrayOf("url"), "url IN $marks", batch.toTypedArray(), null, null, null).use { cursor ->
-                while (cursor.moveToNext()) found += cursor.getString(0)
-            }
-        }
+        distinct.chunked(900).forEach { batch -> found.addAll(dao.findExistingUrls(batch)) }
         return BooleanArray(urls.size) { urls[it] in found }
     }
-    fun importEntries(entries: List<HistoryEntry>, replace: Boolean = false): Int = db.writableDatabase.transaction {
+
+    fun importEntries(entries: List<HistoryEntry>, replace: Boolean = false): Int = db.room.runInTransaction<Int> {
         if (replace && entries.isNotEmpty()) clear()
         var count = 0
         var timestamp = System.currentTimeMillis() / 1000 - entries.size
         entries.forEach { entry ->
-            if (!entry.url.isNullOrEmpty()) {
-                deleteByUrl(entry.url)
-                val values = ContentValues().apply { put("url", entry.url); put("title", entry.title); put("updated_at", entry.updatedAt.takeIf { it != 0L } ?: timestamp) }
-                if (db.writableDatabase.insert("history", null, values) > 0) count++
+            val url = entry.url
+            if (!url.isNullOrEmpty()) {
+                dao.deleteByUrl(url)
+                val inserted = dao.insert(
+                    HistoryEntryEntity(
+                        url = url,
+                        title = entry.title,
+                        updatedAt = entry.updatedAt.takeIf { it != 0L } ?: timestamp,
+                    ),
+                )
+                if (inserted > 0) count++
             }
             timestamp++
         }
         count
     }
+
     fun search(query: String, limit: Int = 0): List<HistoryEntry> {
         if (query.trim().isEmpty()) return list(limit)
         val (selection, args) = searchSelection(query.trim())
-        return db.readableDatabase.query("history", columns, selection, args, null, null, "updated_at DESC", if (limit > 0) limit.toString() else null).use { c -> buildList { while (c.moveToNext()) add(c.entry()) } }
+        val sql = buildString {
+            append("SELECT * FROM history WHERE ")
+            append(selection)
+            append(" ORDER BY updated_at DESC")
+            if (limit > 0) append(" LIMIT $limit")
+        }
+        return dao.searchRaw(SimpleSQLiteQuery(sql, args.map { it as Any }.toTypedArray())).map(HistoryEntryEntity::toModel)
     }
+
     /** The deletion picker starts with the last hour, followed by local calendar days. */
     fun ranges(nowSeconds: Long = System.currentTimeMillis() / 1000): List<HistoryRange> {
         val result = mutableListOf<HistoryRange>()
         val hour = nowSeconds - 3600
-        db.readableDatabase.rawQuery("SELECT count(id) FROM history WHERE updated_at >= ?", arrayOf(hour.toString())).use { if (it.moveToFirst()) result.add(HistoryRange(hour, it.getInt(0))) }
-        val offset = TimeZone.getDefault().rawOffset / 1000
-        db.readableDatabase.rawQuery("SELECT (updated_at + $offset) / 86400 AS range_id, count(id) FROM history GROUP BY range_id", null).use { while (it.moveToNext()) result.add(HistoryRange(it.getLong(0) * 86400 - offset, it.getInt(1))) }
+        result.add(HistoryRange(hour, dao.countSince(hour)))
+        val offset = TimeZone.getDefault().rawOffset / 1000L
+        dao.dayBuckets(offset).forEach { bucket ->
+            result.add(HistoryRange(bucket.rangeId * 86400L - offset, bucket.count))
+        }
         return result
     }
-    fun deleteIds(ids: List<Int>): Int = if (ids.isEmpty()) 0 else db.writableDatabase.delete("history", "id IN ${db.writableDatabase.inMarks(ids.size)}", ids.map(Int::toString).toTypedArray())
-    fun deleteByUrl(url: String) = db.writableDatabase.delete("history", "url = ?", arrayOf(url)) > 0
-    fun clear() = db.writableDatabase.delete("history", null, null)
-    fun clearSince(epochSeconds: Long) = db.writableDatabase.delete("history", "updated_at >= ?", arrayOf(epochSeconds.toString()))
+
+    fun deleteIds(ids: List<Int>): Int = if (ids.isEmpty()) 0 else dao.deleteIds(ids)
+    fun deleteByUrl(url: String) = dao.deleteByUrl(url) > 0
+    fun clear() = dao.clear()
+    fun clearSince(epochSeconds: Long) = dao.clearSince(epochSeconds)
+
+    fun deleteIdsWithBackup(ids: List<Int>): List<HistoryEntry> {
+        val distinct = ids.distinct()
+        if (distinct.isEmpty()) return emptyList()
+        return db.room.runInTransaction<List<HistoryEntry>> {
+            val backup = distinct.chunked(900).flatMap { dao.listByIds(it) }.map(HistoryEntryEntity::toModel)
+            distinct.chunked(900).forEach { dao.deleteIds(it) }
+            backup
+        }
+    }
+
+    fun deleteByUrlWithBackup(url: String): List<HistoryEntry> {
+        if (url.isEmpty()) return emptyList()
+        return db.room.runInTransaction<List<HistoryEntry>> {
+            val backup = dao.listByUrl(url).map(HistoryEntryEntity::toModel)
+            if (backup.isNotEmpty()) dao.deleteByUrl(url)
+            backup
+        }
+    }
+
+    fun clearSinceWithBackup(epochSeconds: Long): List<HistoryEntry> = db.room.runInTransaction<List<HistoryEntry>> {
+        val backup = dao.listSince(epochSeconds).map(HistoryEntryEntity::toModel)
+        if (backup.isNotEmpty()) dao.clearSince(epochSeconds)
+        backup
+    }
+
+    fun clearWithBackup(): List<HistoryEntry> = db.room.runInTransaction<List<HistoryEntry>> {
+        val backup = dao.listAll().map(HistoryEntryEntity::toModel)
+        if (backup.isNotEmpty()) dao.clear()
+        backup
+    }
+
+    fun restore(entries: List<HistoryEntry>): Int {
+        if (entries.isEmpty()) return 0
+        return db.room.runInTransaction<Int> {
+            val distinctUrls = entries.mapNotNull { it.url?.takeIf(String::isNotEmpty) }.distinct()
+            val existingUrls = HashSet<String>()
+            distinctUrls.chunked(900).forEach { batch -> existingUrls.addAll(dao.findExistingUrls(batch)) }
+            val toInsert = entries
+                .filter { !it.url.isNullOrEmpty() && it.url !in existingUrls }
+                .distinctBy { it.url }
+                .map { entry ->
+                    HistoryEntryEntity(
+                        id = entry.id,
+                        url = entry.url!!,
+                        title = entry.title,
+                        updatedAt = entry.updatedAt,
+                    )
+                }
+            if (toInsert.isEmpty()) return@runInTransaction 0
+            toInsert.chunked(900).forEach { batch -> dao.upsertAll(batch) }
+            toInsert.size
+        }
+    }
 }
 
 class FavoritesRepository(private val db: BrowserDatabase) {
-    fun list(): List<Favorite> = db.readableDatabase.query("favorites", null, null, null, null, null, "f_order").use { c -> buildList { while (c.moveToNext()) add(Favorite(c.getInt(0), c.getString(1), c.getString(2), c.getInt(3), c.getLong(4), c.getLong(5))) } }
+    private val dao get() = db.room.favoriteDao()
+
+    fun list(): List<Favorite> = dao.listAll().map(FavoriteEntity::toModel)
+
     fun findByUrl(url: String): Favorite? {
         if (url.trim().isEmpty()) return null
-        val variants = urlLookupVariants(url.trim())
-        return db.readableDatabase.query("favorites", null, "f_url IN ${db.readableDatabase.inMarks(variants.size)}", variants, null, null, null, "1").use { c -> if (!c.moveToFirst()) null else Favorite(c.getInt(0), c.getString(1), c.getString(2), c.getInt(3), c.getLong(4), c.getLong(5)) }
+        return dao.findByUrls(urlLookupVariants(url.trim()).toList())?.toModel()
     }
 
-    /** fa.b.s (smali): an edit preserves created_at, updates updated_at, and never becomes an insert. */
+    /** An edit preserves created_at, updates updated_at, and never becomes an insert. */
     fun save(favorite: Favorite): Int {
         if (favorite.url.isEmpty()) return -1
         return try {
-            db.writableDatabase.transaction {
-                val database = db.writableDatabase
+            db.room.runInTransaction<Int> {
                 val inserting = favorite.id <= 0
-                if (inserting) database.delete("favorites", "f_url = ?", arrayOf(favorite.url))
+                if (inserting) dao.deleteByExactUrl(favorite.url)
                 var order = favorite.order
-                if (inserting && order == -1) database.rawQuery("select max(f_order) from favorites", null).use {
-                    if (it.moveToNext()) order = it.getInt(0) + 1
+                if (inserting && order == -1) {
+                    order = (dao.maxOrdering() ?: 0) + 1
                 }
                 val now = System.currentTimeMillis() / 1000
-                val values = ContentValues().apply {
-                    put("f_url", favorite.url); put("f_title", favorite.title); put("f_order", order)
-                    put("updated_at", now)
-                }
                 if (inserting) {
-                    values.put("created_at", now)
-                    database.insert("favorites", null, values).toInt()
-                } else if (database.update("favorites", values, "f_id = ?", arrayOf(favorite.id.toString())) > 0) favorite.id else -1
+                    dao.insert(
+                        FavoriteEntity(
+                            url = favorite.url,
+                            title = favorite.title,
+                            ordering = order,
+                            updatedAt = now,
+                            createdAt = now,
+                        ),
+                    ).toInt()
+                } else if (dao.updateFields(favorite.id, favorite.url, favorite.title, order, now) > 0) {
+                    favorite.id
+                } else -1
             }
         } catch (error: Exception) {
             android.util.Log.w("ViaFavorites", "Cannot save favorite", error)
@@ -249,67 +470,142 @@ class FavoritesRepository(private val db: BrowserDatabase) {
 
     fun deleteByUrl(url: String): Boolean {
         if (url.trim().isEmpty()) return false
-        val variants = urlLookupVariants(url.trim())
-        return db.writableDatabase.delete("favorites", "f_url IN ${db.writableDatabase.inMarks(variants.size)}", variants) > 0
+        return dao.deleteByUrls(urlLookupVariants(url.trim()).toList()) > 0
     }
-    fun deleteById(id: Int) = db.writableDatabase.delete("favorites", "f_id = ?", arrayOf(id.toString())) > 0
-    fun clear() = db.writableDatabase.delete("favorites", null, null)
+
+    fun deleteByUrlWithBackup(url: String): List<Favorite> {
+        val trimmed = url.trim()
+        if (trimmed.isEmpty()) return emptyList()
+        val variants = urlLookupVariants(trimmed).toList()
+        return db.room.runInTransaction<List<Favorite>> {
+            val backup = dao.listByUrls(variants).map(FavoriteEntity::toModel)
+            if (backup.isNotEmpty()) dao.deleteByUrls(variants)
+            backup
+        }
+    }
+
+    fun deleteById(id: Int) = dao.deleteById(id) > 0
+    fun clear() = dao.clear()
+
+    fun restore(favorite: Favorite): Int {
+        if (favorite.url.isEmpty()) return -1
+        val now = System.currentTimeMillis() / 1000
+        return dao.upsert(
+            FavoriteEntity(
+                id = favorite.id.coerceAtLeast(0),
+                url = favorite.url,
+                title = favorite.title,
+                ordering = favorite.order,
+                updatedAt = favorite.updatedAt.takeIf { it != 0L } ?: now,
+                createdAt = favorite.createdAt.takeIf { it != 0L } ?: now,
+            ),
+        ).toInt()
+    }
+
+    fun restore(favorites: List<Favorite>): Int {
+        if (favorites.isEmpty()) return 0
+        val now = System.currentTimeMillis() / 1000
+        return db.room.runInTransaction<Int> {
+            val entities = favorites.mapNotNull { favorite ->
+                if (favorite.url.isEmpty()) return@mapNotNull null
+                FavoriteEntity(
+                    id = favorite.id.coerceAtLeast(0),
+                    url = favorite.url,
+                    title = favorite.title,
+                    ordering = favorite.order,
+                    updatedAt = favorite.updatedAt.takeIf { it != 0L } ?: now,
+                    createdAt = favorite.createdAt.takeIf { it != 0L } ?: now,
+                )
+            }
+            if (entities.isEmpty()) return@runInTransaction 0
+            entities.chunked(900).forEach { dao.upsertAll(it) }
+            entities.size
+        }
+    }
+
     fun search(query: String, limit: Int = 0): List<Favorite> {
         if (query.trim().isEmpty()) return list().let { if (limit > 0) it.take(limit) else it }
-        val (selection, args) = searchSelection(query.trim(), "f_title", "f_url")
-        return db.readableDatabase.query("favorites", null, selection, args, null, null, "f_id DESC", if (limit > 0) limit.toString() else null).use { c -> buildList { while (c.moveToNext()) add(Favorite(c.getInt(0), c.getString(1), c.getString(2), c.getInt(3), c.getLong(4), c.getLong(5))) } }
+        val (selection, args) = searchSelection(query.trim(), "title", "url")
+        val sql = buildString {
+            append("SELECT * FROM favorites WHERE ")
+            append(selection)
+            append(" ORDER BY id DESC")
+            if (limit > 0) append(" LIMIT $limit")
+        }
+        return dao.searchRaw(SimpleSQLiteQuery(sql, args.map { it as Any }.toTypedArray())).map(FavoriteEntity::toModel)
     }
-    fun reorder(ids: List<Int>) = db.writableDatabase.transaction {
-        ids.forEachIndexed { index, id -> db.writableDatabase.update("favorites", ContentValues().apply { put("f_order", index) }, "f_id = ?", arrayOf(id.toString())) }
+
+    fun reorder(ids: List<Int>) = db.room.runInTransaction {
+        ids.forEachIndexed { index, id -> dao.updateOrdering(id, index) }
     }
-    fun importEntries(entries: List<Favorite>, replace: Boolean = false): Int = db.writableDatabase.transaction {
+
+    fun importEntries(entries: List<Favorite>, replace: Boolean = false): Int = db.room.runInTransaction<Int> {
         if (replace && entries.isNotEmpty()) clear()
         var count = 0
         entries.forEach { entry ->
             if (entry.url.isNotEmpty()) {
-                db.writableDatabase.delete("favorites", "f_url = ?", arrayOf(entry.url))
-                val values = ContentValues().apply { put("f_url", entry.url); put("f_title", entry.title); put("f_order", entry.order) }
-                if (db.writableDatabase.insert("favorites", null, values) > 0) count++
+                dao.deleteByExactUrl(entry.url)
+                if (dao.insert(FavoriteEntity(url = entry.url, title = entry.title, ordering = entry.order)) > 0) count++
             }
         }
         count
     }
-
 }
 
 class SiteConfigurationRepository(private val db: BrowserDatabase) {
-    /** ca/b looks up the exact domain key; temporary overrides are not subdomain inheritance. */
+    private val dao get() = db.room.siteConfigurationDao()
+
     fun get(domain: String, persistentOnly: Boolean = false): SiteConfiguration? {
-        val saved = db.readableDatabase.query("conf", arrayOf("domain", "data"), "domain = ?", arrayOf(domain), null, null, null, "1").use { c -> if (!c.moveToFirst()) null else SiteConfiguration(c.getString(0), c.getString(1)) }
+        val saved = dao.get(domain)?.toModel()
         if (persistentOnly) return saved
         val temporary = overrides[domain] ?: return saved
-        if (temporary.expiresAt > 0 && System.currentTimeMillis() > temporary.expiresAt) { overrides.remove(domain); return saved }
-        return when (temporary.mode) { 0 -> temporary.configuration; 1 -> merge(saved, temporary.configuration); else -> saved }
+        if (temporary.expiresAt > 0 && System.currentTimeMillis() > temporary.expiresAt) {
+            overrides.remove(domain)
+            return saved
+        }
+        return when (temporary.mode) {
+            0 -> temporary.configuration
+            1 -> merge(saved, temporary.configuration)
+            else -> saved
+        }
     }
-    fun all(): List<SiteConfiguration> = db.readableDatabase.query("conf", arrayOf("domain", "data"), null, null, null, null, null).use { c -> buildList { while (c.moveToNext()) add(SiteConfiguration(c.getString(0), c.getString(1))) } }
-    fun put(config: SiteConfiguration): Boolean { val d = db.writableDatabase; d.delete("conf", "domain = ?", arrayOf(config.domain)); return d.insert("conf", null, ContentValues().apply { put("domain", config.domain); put("data", config.data) }) != -1L }
-    fun remove(domain: String) = db.writableDatabase.delete("conf", "domain = ?", arrayOf(domain)) > 0
-    fun rename(domain: String, newDomain: String): Boolean {
-        return !(domain.isEmpty() || newDomain.isEmpty() || domain == newDomain || get(newDomain, true) != null) && db.writableDatabase.update("conf", ContentValues().apply { put("domain", newDomain) }, "domain = ?", arrayOf(domain)) > 0
-    }
+
+    fun all(): List<SiteConfiguration> = dao.listAll().map(SiteConfigurationEntity::toModel)
+    fun observeAll(): Flow<List<SiteConfiguration>> = dao.observeAll().map { it.map(SiteConfigurationEntity::toModel) }
+    fun put(config: SiteConfiguration): Boolean = dao.upsert(SiteConfigurationEntity(config.domain, config.data)) != -1L
+    fun remove(domain: String) = dao.delete(domain) > 0
+    fun rename(domain: String, newDomain: String): Boolean =
+        !(domain.isEmpty() || newDomain.isEmpty() || domain == newDomain || get(newDomain, true) != null) &&
+            dao.rename(domain, newDomain) > 0
+
     fun setTemporary(configuration: SiteConfiguration, expiresAt: Long = 0, mode: Int = 0) {
-        if (configuration.domain.isNotEmpty() && (expiresAt <= 0 || System.currentTimeMillis() <= expiresAt)) overrides[configuration.domain] = Temporary(configuration, expiresAt, mode)
+        if (configuration.domain.isNotEmpty() && (expiresAt <= 0 || System.currentTimeMillis() <= expiresAt)) {
+            overrides[configuration.domain] = Temporary(configuration, expiresAt, mode)
+        }
     }
-    fun clearTemporary(domain: String) { overrides.remove(domain) }
+
+    fun clearTemporary(domain: String) {
+        overrides.remove(domain)
+    }
 
     companion object {
         private data class Temporary(val configuration: SiteConfiguration, val expiresAt: Long, val mode: Int)
         private val overrides = mutableMapOf<String, Temporary>()
-        /** ba/c.a merges this exact subset of older fields, with persistent overrides first. */
+
         fun merge(primary: SiteConfiguration?, fallback: SiteConfiguration?): SiteConfiguration? {
             if (primary?.isEnabled != true) return fallback
             if (fallback?.isEnabled != true) return primary
             var result: SiteConfiguration = primary
-            if (primary.userAgentChoice == -1000) result = result.withUserAgent(fallback.userAgentChoice, fallback.customUserAgent)
-            for (bit in listOf(2, 4, 8, 16)) if (!result.overrides(bit) && fallback.overrides(bit)) result = result.withBoolean(bit, fallback.booleanOverride(bit))
-            // The original ba/c.a calls R (desktop), not Y, for this incognito fallback; confirmed in smali.
-            if (!result.overrides(32) && fallback.overrides(32)) result = result.withBoolean(8, fallback.booleanOverride(32))
-            if (result.clipboardMode == 0 && fallback.clipboardMode != 0) result = result.withPermission(64, 128, fallback.clipboardMode)
+            if (primary.userAgentChoice == null) result = result.withUserAgent(fallback.userAgentChoice, fallback.customUserAgent)
+            for (bit in listOf(SiteFlags.JAVASCRIPT, SiteFlags.IMAGES, SiteFlags.DESKTOP_MODE, SiteFlags.AD_BLOCKING)) {
+                if (!result.overrides(bit) && fallback.overrides(bit)) result = result.withBoolean(bit, fallback.booleanOverride(bit))
+            }
+            if (!result.overrides(SiteFlags.INCOGNITO) && fallback.overrides(SiteFlags.INCOGNITO)) {
+                result = result.withBoolean(SiteFlags.DESKTOP_MODE, fallback.booleanOverride(SiteFlags.INCOGNITO))
+            }
+            if (result.clipboardMode == SitePermissionMode.DEFAULT && fallback.clipboardMode != SitePermissionMode.DEFAULT) {
+                result = result.withPermission(SiteFlags.CLIPBOARD_DECISION, SiteFlags.CLIPBOARD_ASK, fallback.clipboardMode)
+            }
             if (primary.textZoomOverride == 0) result = result.withTextZoom(fallback.textZoomOverride)
             return result
         }
@@ -317,34 +613,99 @@ class SiteConfigurationRepository(private val db: BrowserDatabase) {
 }
 
 class SessionRepository(private val db: BrowserDatabase) {
-    fun list(): List<SessionTab> = db.readableDatabase.query("tabs", null, null, null, null, null, null).use { c -> buildList { while (c.moveToNext()) add(SessionTab(c.getString(0), c.getString(1), c.getString(2), c.getString(3), c.getInt(4), c.getLong(5))) } }
+    private val dao get() = db.room.sessionTabDao()
+
+    fun list(): List<SessionTab> = dao.listAll().map(SessionTabEntity::toModel)
+    fun observeClosed(): Flow<List<SessionTab>> = dao.observeAll().map { rows ->
+        rows.map(SessionTabEntity::toModel).filter { !it.isOpen && !it.isIncognito }.sortedByDescending { it.lastVisitedAt }
+    }
     fun listOpen(includeIncognito: Boolean = false): List<SessionTab> = list().filter { it.isOpen && (includeIncognito || !it.isIncognito) }
     fun listClosed(): List<SessionTab> = list().filter { !it.isOpen && !it.isIncognito }.sortedByDescending { it.lastVisitedAt }
-    fun clearClosed(): Int = db.writableDatabase.delete("tabs", "(flags & 2) = 0", null)
+    fun clearClosed(): Int = dao.clearClosed()
+
     fun markClosed(id: String): Boolean {
         val tab = find(id) ?: return false
         if (tab.isIncognito) return delete(id)
-        return db.writableDatabase.transaction {
-            db.writableDatabase.delete("tabs", "url = ? AND (flags & 2) = 0", arrayOf(tab.url.orEmpty()))
+        return db.room.runInTransaction<Boolean> {
+            dao.deleteClosedByUrl(tab.url.orEmpty())
             save(tab.copy(flags = tab.flags and 7.inv(), lastVisitedAt = System.currentTimeMillis()))
         }
     }
-    /** Persist the live set while retaining the original's separately addressable closed tabs. */
-    fun replaceOpen(tabs: List<SessionTab>): Boolean = db.writableDatabase.transaction {
+
+    /** Persist the live ordered set while retaining separately addressable closed tabs. */
+    fun replaceOpen(tabs: List<SessionTab>): Boolean = db.room.runInTransaction<Boolean> {
         val incoming = tabs.map { it.id }.toSet()
         listOpen(true).filter { it.id !in incoming }.forEach { markClosed(it.id) }
-        // c8.ua.N1 stores private open tabs too; restoration decides whether to include bit 1.
-        tabs.forEach { save(it.copy(flags = it.flags or 2)) }
+        tabs.forEachIndexed { index, tab ->
+            dao.upsert(
+                SessionTabEntity(
+                    id = tab.id,
+                    url = tab.url,
+                    title = tab.title,
+                    filePath = tab.filePath,
+                    flags = tab.flags or 2,
+                    lastVisitedAt = tab.lastVisitedAt,
+                    ordering = index,
+                ),
+            )
+        }
         true
     }
-    fun importClosed(tabs: List<SessionTab>): Int = db.writableDatabase.transaction {
+
+    fun importClosed(tabs: List<SessionTab>): Int = db.room.runInTransaction<Int> {
         val urls = list().mapNotNull { it.url }.toMutableSet()
         var count = 0
         tabs.forEach { tab -> if (!tab.url.isNullOrEmpty() && urls.add(tab.url) && save(tab.copy(flags = 0))) count++ }
         count
     }
 
-    fun find(id: String): SessionTab? = db.readableDatabase.query("tabs", null, "_id = ?", arrayOf(id), null, null, null, "1").use { c -> if (!c.moveToFirst()) null else SessionTab(c.getString(0), c.getString(1), c.getString(2), c.getString(3), c.getInt(4), c.getLong(5)) }
-    fun save(tab: SessionTab): Boolean { val d = db.writableDatabase; d.delete("tabs", "_id = ?", arrayOf(tab.id)); return d.insert("tabs", null, ContentValues().apply { put("_id", tab.id); put("url", tab.url); put("title", tab.title); put("file_path", tab.filePath); put("flags", tab.flags); put("last_visited_at", tab.lastVisitedAt) }) != -1L }
-    fun delete(id: String) = db.writableDatabase.delete("tabs", "_id = ?", arrayOf(id)) > 0
+    fun find(id: String): SessionTab? = dao.find(id)?.toModel()
+
+    fun save(tab: SessionTab): Boolean {
+        val existingOrder = dao.find(tab.id)?.ordering ?: 0
+        return dao.upsert(
+            SessionTabEntity(
+                id = tab.id,
+                url = tab.url,
+                title = tab.title,
+                filePath = tab.filePath,
+                flags = tab.flags,
+                lastVisitedAt = tab.lastVisitedAt,
+                ordering = existingOrder,
+            ),
+        ) != -1L
+    }
+
+    fun delete(id: String) = dao.delete(id) > 0
+
+    fun deleteWithBackup(id: String): SessionTab? = db.room.runInTransaction<SessionTab?> {
+        val existing = find(id) ?: return@runInTransaction null
+        if (dao.delete(id) > 0) existing else null
+    }
+
+    fun clearClosedWithBackup(): List<SessionTab> = db.room.runInTransaction<List<SessionTab>> {
+        val closed = listClosed()
+        if (closed.isNotEmpty()) dao.clearClosed()
+        closed
+    }
+
+    fun restore(tabs: List<SessionTab>): Int {
+        if (tabs.isEmpty()) return 0
+        return db.room.runInTransaction<Int> {
+            dao.upsertAll(
+                tabs.map { tab ->
+                    SessionTabEntity(
+                        id = tab.id,
+                        url = tab.url,
+                        title = tab.title,
+                        filePath = tab.filePath,
+                        flags = tab.flags,
+                        lastVisitedAt = tab.lastVisitedAt,
+                        ordering = 0,
+                    )
+                },
+            )
+            tabs.size
+        }
+    }
 }

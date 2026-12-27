@@ -1,80 +1,105 @@
 package dev.ujhhgtg.via.downloads
 
-import android.content.ContentValues
 import android.content.Context
-import android.database.sqlite.SQLiteDatabase
-import android.database.sqlite.SQLiteOpenHelper
 import android.net.Uri
-import androidx.core.database.sqlite.transaction
+import dev.ujhhgtg.via.data.db.DownloadChunkEntity
+import dev.ujhhgtg.via.data.db.DownloadTaskEntity
+import dev.ujhhgtg.via.data.db.ViaDatabase
 import org.json.JSONObject
 
-/** Persistent downloader database. This mirrors Via's downloader v3 schema. */
+/** Persistent downloader store backed by the unified Room [ViaDatabase]. */
 class DownloadRepository(context: Context) {
-    private val helper = Helper(context.applicationContext)
-    private val db get() = helper.writableDatabase
-    private val chunkCache = HashMap<Long, List<DownloadChunk>>() // f5.a keeps live range offsets between pause/resume.
+    private val room = ViaDatabase.get(context.applicationContext)
+    private val dao = room.downloadDao()
+    private val chunkCache = HashMap<Long, List<DownloadChunk>>()
 
-    fun list(): List<DownloadRecord> = db.query("tasks", null, null, null, null, null, "id DESC").use { c -> buildList { while (c.moveToNext()) add(read(c)) } }
-    fun list(states: IntArray): List<DownloadRecord> {
-        if (states.isEmpty()) return emptyList()
-        val where = states.joinToString(",", "state IN (", ")")
-        return db.query("tasks", null, where, null, null, null, "created_at ASC").use { c -> buildList { while (c.moveToNext()) add(read(c)) } }
-    }
-    fun get(id: Long): DownloadRecord? = db.query("tasks", null, "id = ?", arrayOf(id.toString()), null, null, null, "1").use { c -> if (c.moveToFirst()) read(c) else null }
-    fun insert(record: DownloadRecord): Long = db.insert("tasks", null, values(record, includeId = false))
-    fun update(record: DownloadRecord): Boolean = db.update("tasks", values(record, includeId = false).apply { put("updated_at", now()) }, "id = ?", arrayOf(record.id.toString())) > 0
-    fun delete(id: Long): Boolean = db.delete("tasks", "id = ?", arrayOf(id.toString())) > 0
-    internal fun savePackageClassification(id: Long, flags: Int): Boolean = db.update("tasks", ContentValues().apply {
-        put("flags", flags)
-    }, "id = ? AND flags != ?", arrayOf(id.toString(), flags.toString())) > 0
-    fun clearChunks(id: Long): Boolean = (db.delete("chunks", "task_id = ?", arrayOf(id.toString())) >= 0).also { if (it) chunkCache.remove(id) }
-    fun resetChunks(id: Long): Boolean = (db.update("chunks", ContentValues().apply { put("downloaded", 0) }, "task_id = ?", arrayOf(id.toString())) >= 0).also {
+    fun list(): List<DownloadRecord> = dao.listAll().map(::toModel)
+    fun list(states: IntArray): List<DownloadRecord> =
+        if (states.isEmpty()) emptyList() else dao.listByStates(states.toList()).map(::toModel)
+
+    fun get(id: Long): DownloadRecord? = dao.get(id)?.let(::toModel)
+    fun insert(record: DownloadRecord): Long = dao.insertTask(toEntity(record, includeId = false))
+    fun update(record: DownloadRecord): Boolean = dao.updateTask(toEntity(record, includeId = true, touchUpdated = true)) > 0
+    fun delete(id: Long): Boolean = (dao.deleteTask(id) > 0).also { if (it) chunkCache.remove(id) }
+
+    internal fun savePackageClassification(id: Long, flags: Int): Boolean = dao.updateTaskFlags(id, flags) > 0
+
+    fun clearChunks(id: Long): Boolean = (dao.deleteChunks(id) >= 0).also { if (it) chunkCache.remove(id) }
+
+    fun resetChunks(id: Long): Boolean = (dao.resetChunks(id) >= 0).also {
         if (it) chunkCache[id]?.forEach { chunk -> chunk.downloaded = 0 }
     }
-    internal fun chunks(taskId: Long): List<DownloadChunk> = chunkCache.getOrPut(taskId) { db.query("chunks", null, "task_id = ?", arrayOf(taskId.toString()), null, null, "id ASC").use { cursor ->
-        buildList { while (cursor.moveToNext()) add(DownloadChunk(cursor.getLong(cursor.getColumnIndexOrThrow("id")), taskId,
-            cursor.getLong(cursor.getColumnIndexOrThrow("start")), cursor.getLong(cursor.getColumnIndexOrThrow("length")),
-            cursor.getLong(cursor.getColumnIndexOrThrow("downloaded")))) }
-    } }
+
+    internal fun chunks(taskId: Long): List<DownloadChunk> = chunkCache.getOrPut(taskId) {
+        dao.listChunks(taskId).map { DownloadChunk(it.id, taskId, it.start, it.length, it.downloaded) }
+    }
+
     internal fun createChunks(chunks: List<DownloadChunk>): List<DownloadChunk> {
         chunks.forEach { chunkCache.remove(it.taskId) }
-        db.transaction {
-            chunks.forEach { chunk -> chunk.id = insert("chunks", null, ContentValues().apply {
-                put("task_id", chunk.taskId); put("start", chunk.start); put("length", chunk.length); put("downloaded", chunk.downloaded); put("flags", 0)
-            }) }
+        room.runInTransaction {
+            chunks.forEach { chunk ->
+                chunk.id = dao.insertChunk(
+                    DownloadChunkEntity(
+                        taskId = chunk.taskId,
+                        start = chunk.start,
+                        length = chunk.length,
+                        downloaded = chunk.downloaded,
+                    ),
+                )
+            }
         }
         return chunks.firstOrNull()?.let { this.chunks(it.taskId) } ?: emptyList()
     }
-    internal fun saveChunk(chunk: DownloadChunk) = db.update("chunks", ContentValues().apply {
-        put("downloaded", chunk.downloaded)
-    }, "id = ?", arrayOf(chunk.id.toString())) > 0
-    fun close() { chunkCache.clear(); helper.close() }
 
-    private fun values(r: DownloadRecord, includeId: Boolean): ContentValues = ContentValues().apply {
-        if (includeId && r.id != 0L) put("id", r.id)
-        put("name", r.name); put("downloaded_size", r.downloadedSize); put("total_size", r.totalSize)
-        put("state", r.state); put("error_message", r.errorMessage); put("url", r.url)
-        put("header", if (r.headers.isEmpty()) null else JSONObject(r.headers).toString())
-        put("chunks", r.chunks); put("path", r.path); put("file_uri", r.fileUri?.toString())
-        put("mimetype", r.mimeType); put("priority", r.priority); put("flags", r.flags)
-        put("created_at", if (r.createdAt == 0L) now() else r.createdAt); put("updated_at", if (r.updatedAt == 0L) now() else r.updatedAt)
-    }
-    private fun read(c: android.database.Cursor): DownloadRecord {
-        val header = c.getString(c.getColumnIndexOrThrow("header"))
-        val headers = mutableMapOf<String, String>(); if (!header.isNullOrEmpty()) runCatching { val o = JSONObject(header); o.keys().forEach { key -> if (!o.isNull(key)) headers[key] = o.optString(key) } }
-        val uri = c.getString(c.getColumnIndexOrThrow("file_uri"))
-        return DownloadRecord(c.getLong(c.getColumnIndexOrThrow("id")), c.getString(c.getColumnIndexOrThrow("name")), c.getString(c.getColumnIndexOrThrow("url")), headers, c.getString(c.getColumnIndexOrThrow("mimetype")), c.getString(c.getColumnIndexOrThrow("path")), uri?.let(Uri::parse), c.getLong(c.getColumnIndexOrThrow("downloaded_size")), c.getLong(c.getColumnIndexOrThrow("total_size")), c.getInt(c.getColumnIndexOrThrow("chunks")), c.getInt(c.getColumnIndexOrThrow("priority")), c.getInt(c.getColumnIndexOrThrow("state")), c.getString(c.getColumnIndexOrThrow("error_message")), c.getInt(c.getColumnIndexOrThrow("flags")), c.getLong(c.getColumnIndexOrThrow("updated_at")), c.getLong(c.getColumnIndexOrThrow("created_at")))
-    }
+    internal fun saveChunk(chunk: DownloadChunk) = dao.updateChunkDownloaded(chunk.id, chunk.downloaded) > 0
+    fun close() { chunkCache.clear() }
+
     private fun now() = System.currentTimeMillis() / 1000
 
-    private class Helper(context: Context) : SQLiteOpenHelper(context, "downloader", null, 3) {
-        override fun onCreate(db: SQLiteDatabase) {
-            db.execSQL("CREATE TABLE IF NOT EXISTS tasks (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, url TEXT, header TEXT, mimetype TEXT, path TEXT, file_uri TEXT, downloaded_size INTEGER, total_size INTEGER, chunks INTEGER, priority INTEGER, state INTEGER, error_message TEXT, flags INTEGER, updated_at INTEGER DEFAULT 0, created_at INTEGER DEFAULT 0)")
-            db.execSQL("CREATE TABLE IF NOT EXISTS chunks (id INTEGER PRIMARY KEY AUTOINCREMENT, task_id INTEGER, start INTEGER, length INTEGER, downloaded INTEGER, flags INTEGER)")
+    private fun toEntity(r: DownloadRecord, includeId: Boolean, touchUpdated: Boolean = false) = DownloadTaskEntity(
+        id = if (includeId) r.id else 0L,
+        name = r.name,
+        url = r.url,
+        headersJson = if (r.headers.isEmpty()) null else JSONObject(r.headers).toString(),
+        mimeType = r.mimeType,
+        path = r.path,
+        fileUri = r.fileUri?.toString(),
+        downloadedSize = r.downloadedSize,
+        totalSize = r.totalSize,
+        chunks = r.chunks,
+        priority = r.priority,
+        state = r.state,
+        errorMessage = r.errorMessage,
+        flags = r.flags,
+        createdAt = if (r.createdAt == 0L) now() else r.createdAt,
+        updatedAt = if (touchUpdated || r.updatedAt == 0L) now() else r.updatedAt,
+    )
+
+    private fun toModel(e: DownloadTaskEntity): DownloadRecord {
+        val headers = mutableMapOf<String, String>()
+        if (!e.headersJson.isNullOrEmpty()) {
+            runCatching {
+                val o = JSONObject(e.headersJson)
+                o.keys().forEach { key -> if (!o.isNull(key)) headers[key] = o.optString(key) }
+            }
         }
-        override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-            if (oldVersion == 1) { db.execSQL("DELETE FROM tasks"); return }
-            if (oldVersion == 2) { db.execSQL("ALTER TABLE tasks ADD COLUMN error_message Text;"); db.execSQL("CREATE TABLE IF NOT EXISTS chunks (id INTEGER PRIMARY KEY AUTOINCREMENT, task_id INTEGER, start INTEGER, length INTEGER, downloaded INTEGER, flags INTEGER)") }
-        }
+        return DownloadRecord(
+            id = e.id,
+            name = e.name,
+            url = e.url,
+            headers = headers,
+            mimeType = e.mimeType,
+            path = e.path,
+            fileUri = e.fileUri?.let(Uri::parse),
+            downloadedSize = e.downloadedSize,
+            totalSize = e.totalSize,
+            chunks = e.chunks,
+            priority = e.priority,
+            state = e.state,
+            errorMessage = e.errorMessage,
+            flags = e.flags,
+            updatedAt = e.updatedAt,
+            createdAt = e.createdAt,
+        )
     }
 }

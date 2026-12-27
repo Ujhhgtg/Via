@@ -66,9 +66,9 @@ object VideoPictureInPicture {
         }
         val paused = state == 1
         val actions = listOf(
-            action(activity, ViaIntents.ACTION_MEDIA_REWIND, R.drawable.ac, R.string.rz, explicitPackage),
-            action(activity, ViaIntents.ACTION_MEDIA_PLAY, if (paused) R.drawable.cw else R.drawable.cu, if (paused) R.string.gq else R.string.gp, explicitPackage),
-            action(activity, ViaIntents.ACTION_MEDIA_FASTFORWARD, R.drawable.bp, R.string.it, explicitPackage),
+            action(activity, ViaIntents.ACTION_MEDIA_REWIND, R.drawable.reader_rewind, R.string.rewind, explicitPackage),
+            action(activity, ViaIntents.ACTION_MEDIA_PLAY, if (paused) R.drawable.reader_play else R.drawable.reader_pause, if (paused) R.string.media_resume else R.string.media_pause, explicitPackage),
+            action(activity, ViaIntents.ACTION_MEDIA_FASTFORWARD, R.drawable.reader_forward, R.string.fastforward, explicitPackage),
         )
         activity.setPictureInPictureParams(PictureInPictureParams.Builder().setActions(actions).build())
     }

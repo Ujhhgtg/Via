@@ -1,10 +1,10 @@
 package dev.ujhhgtg.via.browser
 
 import android.view.View
+import androidx.compose.ui.graphics.toArgb
 import dev.ujhhgtg.via.engine.EnginePage
-import dev.ujhhgtg.via.R
 import dev.ujhhgtg.via.search.UrlInputText
-import dev.ujhhgtg.via.settings.settingsColor
+import dev.ujhhgtg.via.ui.theme.viaColors
 import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 
@@ -91,7 +91,7 @@ internal class PageColorSampler(
         }, 200L)
     }
 
-    private fun backgroundColor(view: View): Int = settingsColor(view.context, R.attr.viaBackgroundColor, 0)
+    private fun backgroundColor(view: View): Int = viaColors(isNight()).background.toArgb()
 
     private fun isInternalDocument(view: View, url: String?): Boolean = url != null &&
         UrlInputText.isInternalDocument(url, view.context.filesDir.path)

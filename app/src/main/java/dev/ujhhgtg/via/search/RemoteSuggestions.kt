@@ -12,19 +12,26 @@ import org.json.JSONObject
 import java.net.URLEncoder
 import java.nio.charset.Charset
 
+enum class RemoteSuggestionProvider {
+    GOOGLE,
+    BAIDU,
+    BING,
+    SO360,
+}
+
 /** ma/a..e and ka/i: four original suggestion protocols, injectable transport for local tests. */
 class RemoteSuggestions(private val fetch: suspend (url: String, charset: String) -> String? = ::httpGet) {
     private val cache = object : LinkedHashMap<String, List<String>>(128, .75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<String>>?): Boolean = size > 128
     }
     /** Cancelling the calling coroutine aborts the in-flight request. */
-    suspend fun query(text: String, provider: Int, enabled: Boolean, languageTag: String): List<String> {
+    suspend fun query(text: String, provider: RemoteSuggestionProvider, enabled: Boolean, languageTag: String): List<String> {
         val query = text.trim()
         if (!enabled || query.isEmpty() || query.length > 200 || query.startsWith("http://", true) || query.startsWith("https://", true)) return emptyList()
         val key = "$provider:$query"
         synchronized(cache) { cache[key] }?.let { return it }
-        val endpoint = endpoint(provider, query, languageTag) ?: return emptyList()
-        val response = fetch(endpoint, if (provider == 2) "GB2312" else "UTF-8") ?: return emptyList()
+        val endpoint = endpoint(provider, query, languageTag)
+        val response = fetch(endpoint, if (provider == RemoteSuggestionProvider.BAIDU) "GB2312" else "UTF-8") ?: return emptyList()
         val values = parse(provider, response)
         if (values.isNotEmpty()) synchronized(cache) { cache[key] = values }
         return values
@@ -32,40 +39,38 @@ class RemoteSuggestions(private val fetch: suspend (url: String, charset: String
     fun clearCache() = synchronized(cache) { cache.clear() }
 
     companion object {
-        fun endpoint(provider: Int, query: String, languageTag: String): String? {
+        fun endpoint(provider: RemoteSuggestionProvider, query: String, languageTag: String): String {
             val encoded = URLEncoder.encode(query, "UTF-8").replace("+", "%20")
             val language = languageTag.substringBefore('-').substringBefore('_').let {
                 if (it == "zh" && (languageTag.endsWith("TW") || languageTag.endsWith("HK"))) "zh-hant" else it
             }
             return when (provider) {
-                1 -> "https://clients1.google.com/complete/search?hl=$language&output=toolbar&q=$encoded"
-                2 -> "https://suggestion.baidu.com/su?wd=$encoded&cb=suggestion"
-                3 -> "https://api.bing.com/qsonhs.aspx?type=cb&cb=s&q=$encoded"
-                4 -> "https://sug.so.360.cn/suggest?encodein=utf-8&encodeout=utf-8&format=json&word=$encoded"
-                else -> null
+                RemoteSuggestionProvider.GOOGLE -> "https://clients1.google.com/complete/search?hl=$language&output=toolbar&q=$encoded"
+                RemoteSuggestionProvider.BAIDU -> "https://suggestion.baidu.com/su?wd=$encoded&cb=suggestion"
+                RemoteSuggestionProvider.BING -> "https://api.bing.com/qsonhs.aspx?type=cb&cb=s&q=$encoded"
+                RemoteSuggestionProvider.SO360 -> "https://sug.so.360.cn/suggest?encodein=utf-8&encodeout=utf-8&format=json&word=$encoded"
             }
         }
-        fun parse(provider: Int, response: String, limit: Int = 5): List<String> = runCatching {
+        fun parse(provider: RemoteSuggestionProvider, response: String, limit: Int = 5): List<String> = runCatching {
             when (provider) {
-                1 -> Regex("<suggestion data=\"(.*?)\"/>").findAll(response).take(limit).map { decodeEntities(it.groupValues[1]) }.toList()
-                2 -> {
+                RemoteSuggestionProvider.GOOGLE -> Regex("<suggestion data=\"(.*?)\"/>").findAll(response).take(limit).map { decodeEntities(it.groupValues[1]) }.toList()
+                RemoteSuggestionProvider.BAIDU -> {
                     if (!response.startsWith("suggestion({")) return emptyList()
                     val end = response.lastIndexOf(')').takeIf { it > 0 } ?: response.length
                     val array = JSONObject(response.substring(11, end)).optJSONArray("s") ?: return emptyList()
                     (0 until minOf(array.length(), limit)).map { decodeEntities(array.optString(it)) }.filter(String::isNotEmpty)
                 }
-                3 -> {
+                RemoteSuggestionProvider.BING -> {
                     val start = response.indexOf(",\"Suggests\":[")
                     val end = if (start < 0) -1 else response.indexOf("]}]}}", start + 13)
                     if (start < 0 || end <= start + 13) return emptyList()
                     val array = JSONArray(response.substring(start + 12, end + 1))
                     (0 until minOf(array.length(), limit)).mapNotNull { array.optJSONObject(it)?.optString("Txt")?.takeIf(String::isNotEmpty) }
                 }
-                4 -> {
+                RemoteSuggestionProvider.SO360 -> {
                     val array = JSONObject(response).optJSONArray("result") ?: return emptyList()
                     (0 until minOf(array.length(), limit)).mapNotNull { array.optJSONObject(it)?.optString("word")?.takeIf(String::isNotEmpty) }
                 }
-                else -> emptyList()
             }
         }.getOrDefault(emptyList())
         private fun decodeEntities(value: String): String {

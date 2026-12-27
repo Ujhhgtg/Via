@@ -3,9 +3,11 @@ package dev.ujhhgtg.via.video
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
+import android.content.pm.ActivityInfo
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
+import android.view.Surface
 import android.view.WindowManager
 
 /** The z8.n3 display, brightness, and orientation helpers. */
@@ -27,14 +29,15 @@ object VideoWindowPolicy {
             context.display.rotation
         } else {
             @Suppress("DEPRECATION")
-            (context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager)?.defaultDisplay?.rotation ?: return -1
+            (context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager)?.defaultDisplay?.rotation
+                ?: return ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
         return when (rotation) {
-            0 -> 1
-            1 -> 0
-            2 -> 9
-            3 -> 8
-            else -> -1
+            Surface.ROTATION_0 -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            Surface.ROTATION_90 -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            Surface.ROTATION_180 -> ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT
+            Surface.ROTATION_270 -> ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
+            else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
     }
 

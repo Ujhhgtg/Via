@@ -65,7 +65,11 @@ abstract class MediaPermissionRequest(val origin: String, val resources: Set<Res
     abstract fun deny()
 }
 
-abstract class FileChooserRequest(val acceptTypes: List<String>, val title: String?) {
+abstract class FileChooserRequest(
+    val acceptTypes: List<String>,
+    val title: String?,
+    val captureEnabled: Boolean = false,
+) {
     /** The backend's default chooser intent; callers may adjust its type and extras. */
     abstract fun createIntent(): Intent
     /** Completes with the activity result; null [data] or a cancelled result clears the selection. */

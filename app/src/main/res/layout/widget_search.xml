@@ -1,5 +1,0 @@
-<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent">
- <FrameLayout android:id="@+id/widget_search_bar" android:layout_gravity="center_vertical" android:layout_width="match_parent" android:layout_height="48dp" android:background="@drawable/widget_search_background">
-  <ImageView android:layout_gravity="center_vertical" android:layout_width="24dp" android:layout_height="24dp" android:layout_marginLeft="16dp" android:layout_marginRight="16dp" android:src="@drawable/search"  android:contentDescription="@null"/>
- </FrameLayout>
-</FrameLayout>

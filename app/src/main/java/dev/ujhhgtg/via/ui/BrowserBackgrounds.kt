@@ -1,13 +1,9 @@
 package dev.ujhhgtg.via.ui
 
 import android.content.Context
-import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Handler
 import android.os.Looper
-import android.view.View
-import android.widget.FrameLayout
-import dev.ujhhgtg.via.R
 import dev.ujhhgtg.via.data.BrowserPreferences
 import dev.ujhhgtg.via.home.HomeBackground
 import dev.ujhhgtg.via.home.HomeDesign
@@ -41,40 +37,9 @@ object BrowserBackgrounds {
         // The night scrim darkens the customized image; "disable homepage background dimming" skips it
         // while the user's own bginfo opacity still applies.
         val night = if (dark && !preferences.disableHomeBackgroundDimming) if (HomeDesign.isLight(preferences.urlBarColor)) 128 else 64 else 0
-        val opacity = ((preferences.backgroundInfo and 127) / 100f * 255).toInt()
+        val opacity = HomeDesign.backgroundDimAlpha(preferences.backgroundInfo)
         published.setFilterColor(Color.argb(maxOf(night, opacity), 0, 0, 0))
         published.setCoverColor(coverColor)
         return published
     }
-
-    /** g6.y.a0/e and z8.l.f: use a snapshot only when the active browser actually has an image. */
-    fun wrapSettings(context: Context, body: View): View {
-        val preferences = BrowserPreferences(context)
-        if (!preferences.showSettingsBackground || !published.hasImage) {
-            val attributes = context.obtainStyledAttributes(intArrayOf(android.R.attr.windowBackground))
-            try { body.background = attributes.getDrawable(0) } finally { attributes.recycle() }
-            return body
-        }
-        val attributes = context.obtainStyledAttributes(intArrayOf(R.attr.viaBackgroundColor))
-        val color = try { attributes.getColor(0, Color.WHITE) } finally { attributes.recycle() }
-        val snapshot = published.snapshot(color)
-        val light = if (preferences.backgroundInfo and 128 != 0) preferences.backgroundInfo and 256 != 0
-            else HomeDesign.isLight(preferences.urlBarColor)
-        val dark = isNight(context, preferences)
-        snapshot.setCoverColor(if (!dark && !light) 0x99ffffff.toInt() else Color.TRANSPARENT)
-        val image = SettingsBackgroundView(context).apply {
-            setImageDrawable(snapshot)
-            resetImageBounds()
-            // f8.n's RenderEffect blur stays on the browser background only; settings pages show the image sharp.
-        }
-        body.background = null
-        return FrameLayout(context).apply {
-            layoutParams = FrameLayout.LayoutParams(-1, -1)
-            addView(image, FrameLayout.LayoutParams(-1, -1))
-            addView(body, FrameLayout.LayoutParams(-1, -1))
-        }
-    }
-
-    internal fun isNight(context: Context, preferences: BrowserPreferences = BrowserPreferences(context)): Boolean =
-        preferences.isNightMode
 }

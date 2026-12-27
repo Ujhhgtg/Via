@@ -3141,3 +3141,4 @@ m.baidu.com##[data-video-player='true']
 @@||bing.com/fd/ls/GLinkPing.aspx?
 $third-party,domain=0biquge.com|xsbook.org|173xsv.cc|xbiqugu.la|biquqv.com|biqukun.org|yourenxs.cc|tzkczc.com
 /css/js/tools.js
+@@||googletagmanager.com/gtm.js$domain=merriam-webster.com

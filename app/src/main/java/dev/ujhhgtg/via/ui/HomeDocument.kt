@@ -6,6 +6,7 @@ import android.net.Uri
 import android.view.View
 import dev.ujhhgtg.via.engine.EnginePage
 import dev.ujhhgtg.via.engine.Engines
+import androidx.compose.ui.graphics.toArgb
 import androidx.core.text.htmlEncode
 import dev.ujhhgtg.via.R
 import dev.ujhhgtg.via.browser.UrlResolver
@@ -14,7 +15,7 @@ import dev.ujhhgtg.via.data.Favorite
 import dev.ujhhgtg.via.home.HomeBackground
 import dev.ujhhgtg.via.home.HomeDesign
 import dev.ujhhgtg.via.home.HomeStyle
-import dev.ujhhgtg.via.settings.settingsColor
+import dev.ujhhgtg.via.ui.theme.viaColors
 import java.io.File
 import java.net.URLEncoder
 
@@ -30,7 +31,7 @@ class HomeDocument(private val context: Context, private val preferences: Browse
         // Backends that cannot render translucent pages (Gecko) draw the window layers in CSS instead.
         val pageBackground = if (Engines.backend.capabilities.translucentPages) null else HomeStyle.PageBackground(
             imageUrl = HomeBackground.homepageImageFile(context, preferences.backgroundHome)?.name,
-            defaultColor = settingsColor(context, R.attr.viaBackgroundColor, Color.WHITE),
+            defaultColor = viaColors(dark).background.toArgb(),
         )
         val css = File(context.filesDir, "homepage.css").apply { writeText(HomeStyle.css(config, pageBackground)) }
         val logo = preferences.homeTag?.takeIf { it.isNotEmpty() } ?: context.assets.open("home/default-logo.html").bufferedReader().use { it.readText() }
@@ -48,21 +49,16 @@ class HomeDocument(private val context: Context, private val preferences: Browse
                 "s.width=screen.width+'px';s.height=screen.height+'px'}p();addEventListener('resize',p);" +
                 "if(window.visualViewport)visualViewport.addEventListener('resize',p)})()</script>")
             append("<div class='frosted-glass' id='gesture-indicator'></div><div id=\"content\"><div class=\"search_part\"><a class=\"logo\" href=\"\" onclick=\"javascript:window.via.cmd(257);\" title=\"$bookmarkTitle\">$logo</a>")
-            append("<form onsubmit=\"return search()\" class=\"search_bar\" title=\"$searchTitle\"><button onclick=\"search()\" id=\"search_submit\" value=\"\" aria-label=\"$searchTitle\"><div class=\"search icon\"></div></button><span><input class=\"search\" onfocus=\"showButton()\" onblur=\"hideButton()\" type=\"text\" value=\"\" autocomplete=\"off\" id=\"search_input\" title=\"$searchTitle\"></span></form></div>")
+            append("<div role=\"button\" tabindex=\"0\" onclick=\"openAddressInput()\" onkeydown=\"if(event.key==='Enter'||event.key===' '){event.preventDefault();openAddressInput();}\" class=\"search_bar\" title=\"$searchTitle\" aria-label=\"$searchTitle\"><div id=\"search_input\" class=\"search\" aria-hidden=\"true\"></div></div></div>")
             if (favorites.isNotEmpty()) {
                 append("<div id=\"bookmark_part\"><div id=\"box_container\">")
                 favorites.forEach { append(favorite(it, config)) }
                 append("</div></div>")
             }
             append("<script>window.__via_home_gesture_allowed__=$nativeGestureAllowed;window.via=window.via||{cmd:function(c){if(c===515)return window.__via_home_gesture_allowed__?1:0;if(c===257)location.href='v://bookmarks';else if(c===514)location.href='v://search';return 0;},postMessage:function(){}};</script>")
-            for (name in listOf("homepage.js", "suggestions.js", "bind-suggestions.js")) {
-                append("<script type=\"text/javascript\">")
-                // The original generated page resolves its native-call token at runtime. Keep the
-                // placeholder as a window property so the per-EnginePage ViaBridge secret is used;
-                // replacing it with a literal null silently disabled suggestions and page events.
-                append(context.assets.open("home/$name").bufferedReader().use { it.readText() }.replace("__VIA_SECRET__", "window.__VIA_SECRET__"))
-                append("</script>")
-            }
+            append("<script type=\"text/javascript\">")
+            append(context.assets.open("home/homepage.js").bufferedReader().use { it.readText() }.replace("__VIA_SECRET__", "window.__VIA_SECRET__"))
+            append("</script>")
             append("</div></body></html>")
         }
         val file = File(context.filesDir, "homepage2.html").apply { writeText(html) }

@@ -24,7 +24,7 @@ class BrowserInsetsPolicyTest {
         hasTopToolbar = false,
         hasBottomToolbar = false,
         fullscreen = false,
-        edgeToEdgeStatusBar = false,
+        pageSupportsTopSafeArea = false,
         engine = wv144,
     )
 
@@ -62,8 +62,8 @@ class BrowserInsetsPolicyTest {
         assertEquals(0, plan.webViewNavBar.bottom)
     }
 
-    @Test fun bottomToolbarOnly_defaultOff_keepsStatusBarPaddedAndConsumesBottom() {
-        val plan = BrowserInsetsPolicy.resolve(portraitGesture.copy(hasTopToolbar = false, hasBottomToolbar = true, edgeToEdgeStatusBar = false))
+    @Test fun bottomToolbarOnly_unadaptedPage_keepsStatusBarPaddedAndConsumesBottom() {
+        val plan = BrowserInsetsPolicy.resolve(portraitGesture.copy(hasTopToolbar = false, hasBottomToolbar = true, pageSupportsTopSafeArea = false))
         assertEquals(96, plan.contentPadding.top)
         assertEquals(0, plan.contentPadding.bottom)
         assertEquals(64, plan.bottomToolbarPadding.bottom)
@@ -72,30 +72,30 @@ class BrowserInsetsPolicyTest {
         assertEquals(0, plan.webViewCutout.top)
     }
 
-    @Test fun bottomToolbarOnly_edgeToEdgeStatusBarEnabled_webView144_forwardsTopInset() {
-        val plan = BrowserInsetsPolicy.resolve(portraitGesture.copy(hasTopToolbar = false, hasBottomToolbar = true, edgeToEdgeStatusBar = true))
+    @Test fun bottomToolbarOnly_topSafeAreaPage_webView144_forwardsTopInset() {
+        val plan = BrowserInsetsPolicy.resolve(portraitGesture.copy(hasTopToolbar = false, hasBottomToolbar = true, pageSupportsTopSafeArea = true))
         assertEquals(0, plan.contentPadding.top)
         assertEquals(96, plan.webViewStatusBar.top)
         assertEquals(96, plan.webViewCutout.top)
         assertEquals(0, plan.webViewNavBar.bottom)
     }
 
-    @Test fun bottomToolbarOnly_edgeToEdgeStatusBarEnabled_webView143_fallsBackToNativeTopPadding() {
+    @Test fun bottomToolbarOnly_topSafeAreaPage_webView143_fallsBackToNativeTopPadding() {
         val plan = BrowserInsetsPolicy.resolve(
-            portraitGesture.copy(hasTopToolbar = false, hasBottomToolbar = true, edgeToEdgeStatusBar = true, engine = wv140),
+            portraitGesture.copy(hasTopToolbar = false, hasBottomToolbar = true, pageSupportsTopSafeArea = true, engine = wv140),
         )
         assertEquals(96, plan.contentPadding.top)
         assertEquals(0, plan.webViewStatusBar.top)
         assertEquals(0, plan.webViewCutout.top)
     }
 
-    @Test fun autoHiddenToolbars_webView144_forwardsBottomAndOptionalTopInsets() {
-        val defaultTop = BrowserInsetsPolicy.resolve(portraitGesture.copy(hasTopToolbar = false, hasBottomToolbar = false, edgeToEdgeStatusBar = false))
+    @Test fun autoHiddenToolbars_webView144_forwardsBottomAndAdaptedTopInsets() {
+        val defaultTop = BrowserInsetsPolicy.resolve(portraitGesture.copy(hasTopToolbar = false, hasBottomToolbar = false, pageSupportsTopSafeArea = false))
         assertEquals(96, defaultTop.contentPadding.top)
         assertEquals(0, defaultTop.contentPadding.bottom)
         assertEquals(64, defaultTop.webViewNavBar.bottom)
 
-        val edgeTop = BrowserInsetsPolicy.resolve(portraitGesture.copy(hasTopToolbar = false, hasBottomToolbar = false, edgeToEdgeStatusBar = true))
+        val edgeTop = BrowserInsetsPolicy.resolve(portraitGesture.copy(hasTopToolbar = false, hasBottomToolbar = false, pageSupportsTopSafeArea = true))
         assertEquals(0, edgeTop.contentPadding.top)
         assertEquals(0, edgeTop.contentPadding.bottom)
         assertEquals(96, edgeTop.webViewStatusBar.top)

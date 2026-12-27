@@ -5,9 +5,9 @@ import java.util.Locale
 
 /** i9/a..e packed preferences, transformed exactly as r8/d.l into the renderer's values. */
 data class HomeDesign(
-    val logoBits: Int = 193766400,
-    val favoriteBits: Int = 1638446,
-    val searchBits: Int = 2490468,
+    val logoBits: Int = DEFAULT_LOGO_BITS,
+    val favoriteBits: Int = DEFAULT_FAVORITE_BITS,
+    val searchBits: Int = DEFAULT_SEARCH_BITS,
     val customBits: Int = 0,
     val backgroundBits: Int = 0,
     val accentColor: Int = -1,
@@ -17,27 +17,63 @@ data class HomeDesign(
     val rtl: Boolean = false,
     val extraCss: String = "",
 ) {
-    val logoWidth get() = logoBits and 127
-    val logoHeight get() = ((logoBits shr 7) and 127).let { if (it == 0 && logoWidth == 0) 72 else it }
-    val logoRadius get() = (maxOf(logoWidth, logoHeight) / 2f * ((logoBits shr 14 and 127) / 100f)).toInt()
-    val logoFontSize get() = logoBits shr 21 and 63
-    val logoBold get() = logoBits and 134217728 != 0
-    val logoItalic get() = logoBits and 268435456 != 0
-    val favoriteHeight get() = (favoriteBits shr 7 and 127).let { if (it == 0) (favoriteBits and 127).takeIf { width -> width != 0 } ?: 54 else it }
-    val favoriteWidth get() = (favoriteBits and 127).takeIf { it != 0 } ?: favoriteHeight
-    val favoriteRadius get() = (minOf(favoriteWidth, favoriteHeight) / 2f * ((favoriteBits shr 14 and 127) / 100f)).toInt()
-    val favoriteIconDisabled get() = favoriteBits and 2097152 != 0
-    val favoriteColorDisabled get() = favoriteBits and 4194304 != 0
-    val searchLine get() = searchBits and 16777216 != 0
-    val searchAlpha get() = if (searchLine) 0f else (searchBits shr 7 and 127) / 100f
-    val strokeWidth get() = searchBits shr 21 and 7
-    val strokeAlpha get() = (searchBits shr 14 and 127) / 100f
-    val searchRadius get() = if (searchLine) 0 else ((searchBits and 127) / 100f * (strokeWidth + 23f)).toInt()
-    val blur get() = customBits and 1 != 0
-    val searchEnabled get() = customBits and 2 == 0
-    val lightForegroundBackground get() = if (backgroundBits and 128 != 0) backgroundBits and 256 != 0 else isLight(accentColor)
+    val logoWidth get() = logoBits and FIELD_7_MASK
+    val logoHeight get() = ((logoBits shr SHIFT_HEIGHT) and FIELD_7_MASK).let { if (it == 0 && logoWidth == 0) 72 else it }
+    val logoRadius get() = (maxOf(logoWidth, logoHeight) / 2f * ((logoBits shr SHIFT_RADIUS and FIELD_7_MASK) / 100f)).toInt()
+    val logoFontSize get() = logoBits shr SHIFT_EXTRA and LOGO_FONT_SIZE_MASK
+    val logoBold get() = logoBits and LOGO_BOLD != 0
+    val logoItalic get() = logoBits and LOGO_ITALIC != 0
+    val favoriteHeight get() = (favoriteBits shr SHIFT_HEIGHT and FIELD_7_MASK).let {
+        if (it == 0) (favoriteBits and FIELD_7_MASK).takeIf { width -> width != 0 } ?: 54 else it
+    }
+    val favoriteWidth get() = (favoriteBits and FIELD_7_MASK).takeIf { it != 0 } ?: favoriteHeight
+    val favoriteRadius get() = (minOf(favoriteWidth, favoriteHeight) / 2f * ((favoriteBits shr SHIFT_RADIUS and FIELD_7_MASK) / 100f)).toInt()
+    val favoriteIconDisabled get() = favoriteBits and FAVORITE_ICON_DISABLED != 0
+    val favoriteColorDisabled get() = favoriteBits and FAVORITE_COLOR_DISABLED != 0
+    val searchLine get() = searchBits and SEARCH_LINE != 0
+    val searchAlpha get() = if (searchLine) 0f else (searchBits shr SHIFT_HEIGHT and FIELD_7_MASK) / 100f
+    val strokeWidth get() = searchBits shr SHIFT_EXTRA and SEARCH_STROKE_WIDTH_MASK
+    val strokeAlpha get() = (searchBits shr SHIFT_RADIUS and FIELD_7_MASK) / 100f
+    val searchRadius get() = if (searchLine) 0 else ((searchBits and FIELD_7_MASK) / 100f * (strokeWidth + 23f)).toInt()
+    val blur get() = customBits and CUSTOM_BLUR != 0
+    val searchEnabled get() = customBits and CUSTOM_HIDE_SEARCH == 0
+    val lightForegroundBackground get() = isLightBackground(backgroundBits, accentColor)
 
     companion object {
+        const val DEFAULT_LOGO_BITS = 193766400
+        const val DEFAULT_FAVORITE_BITS = 1638446
+        const val DEFAULT_SEARCH_BITS = 2490468
+
+        const val SHIFT_WIDTH = 0
+        const val SHIFT_HEIGHT = 7
+        const val SHIFT_RADIUS = 14
+        const val SHIFT_EXTRA = 21
+
+        const val WIDTH_7 = 7
+        const val FIELD_7_MASK = (1 shl WIDTH_7) - 1 // 127
+        const val LOGO_FONT_SIZE_WIDTH = 6
+        const val LOGO_FONT_SIZE_MASK = (1 shl LOGO_FONT_SIZE_WIDTH) - 1 // 63
+        const val SEARCH_STROKE_WIDTH_BITS = 3
+        const val SEARCH_STROKE_WIDTH_MASK = (1 shl SEARCH_STROKE_WIDTH_BITS) - 1 // 7
+
+        const val LOGO_BOLD = 1 shl 27 // 134217728
+        const val LOGO_ITALIC = 1 shl 28 // 268435456
+        const val FAVORITE_ICON_DISABLED = 1 shl 21 // 2097152
+        const val FAVORITE_COLOR_DISABLED = 1 shl 22 // 4194304
+        const val SEARCH_LINE = 1 shl 24 // 16777216
+        const val CUSTOM_BLUR = 1 shl 0 // 1
+        const val CUSTOM_HIDE_SEARCH = 1 shl 1 // 2
+
+        const val BG_DIM_MASK = FIELD_7_MASK // 0..100 opacity percentage
+        const val BG_LIGHT_OVERRIDE = 1 shl 7 // 128
+        const val BG_LIGHT_VALUE = 1 shl 8 // 256
+        const val BG_DIM_AND_OVERRIDE_MASK = BG_DIM_MASK or BG_LIGHT_OVERRIDE // 255
+
+        fun isLightBackground(backgroundBits: Int, accentColor: Int): Boolean =
+            if (backgroundBits and BG_LIGHT_OVERRIDE != 0) backgroundBits and BG_LIGHT_VALUE != 0 else isLight(accentColor)
+
+        fun backgroundDimAlpha(backgroundBits: Int): Int =
+            ((backgroundBits and BG_DIM_MASK) / 100f * 255).toInt()
         fun bits(value: Int, shift: Int, width: Int, setting: Int): Int {
             val mask = (1 shl width) - 1
             require(setting in 0..mask)

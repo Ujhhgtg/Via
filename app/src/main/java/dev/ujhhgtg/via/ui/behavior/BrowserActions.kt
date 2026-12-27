@@ -3,36 +3,83 @@ package dev.ujhhgtg.via.ui.behavior
 import android.content.Context
 import android.view.KeyEvent
 import dev.ujhhgtg.via.R
+import dev.ujhhgtg.via.data.settings.BrowserAction
 
-/** hb.v4 IDs and hb.l6 picker order; these are distinct from i8.l menu IDs. */
+/** Browser quick action labels, picker order, and hardware keyboard bindings. */
 object BrowserActions {
-    data class Entry(val id: Int, val labelRes: Int) {
-        fun title(context: Context) = context.getString(labelRes)
+    data class Entry(val action: BrowserAction, val labelRes: Int) {
+        fun title(context: Context): String = context.getString(labelRes)
     }
-    val entries = listOf(
-        Entry(0, R.string.operation_none), Entry(1, R.string.operation_reload),
-        Entry(2, R.string.operation_top), Entry(3, R.string.operation_bottom),
-        Entry(4, R.string.operation_input), Entry(5, R.string.action_new_tab),
-        Entry(6, R.string.action_add_bookmark), Entry(7, R.string.operation_openbookmark),
-        Entry(8, R.string.operation_openhistory), Entry(9, R.string.operation_closetab),
-        Entry(10, R.string.operation_lasttab), Entry(11, R.string.operation_nexttab),
-        Entry(12, R.string.operation_goback), Entry(13, R.string.operation_goforward),
-        Entry(14, R.string.action_find), Entry(15, R.string.action_translate),
-        Entry(16, R.string.action_close_all_tabs), Entry(17, R.string.page_up), Entry(18, R.string.page_down),
-        Entry(19, R.string.action_save), Entry(20, R.string.action_source),
-        Entry(24, R.string.read_aloud), Entry(25, R.string.reader_mode),
-        Entry(26, R.string.operation_opensettings), Entry(27, R.string.duplicate_tab),
-        Entry(28, R.string.operation_opendownloads),
-        Entry(30, R.string.operation_open_bookmarks_dialog),
-    ).associateBy { it.id }
-    val pickerOrder = listOf(0,5,10,11,12,13,9,16,27,7,30,8,28,26,14,15,24,25,4,19,1,20,6,18,17,2,3)
+
+    val entries: Map<BrowserAction, Entry> = listOf(
+        Entry(BrowserAction.NONE, R.string.operation_none),
+        Entry(BrowserAction.RELOAD, R.string.operation_reload),
+        Entry(BrowserAction.SCROLL_TOP, R.string.operation_top),
+        Entry(BrowserAction.SCROLL_BOTTOM, R.string.operation_bottom),
+        Entry(BrowserAction.ADDRESS_INPUT, R.string.operation_input),
+        Entry(BrowserAction.NEW_TAB, R.string.action_new_tab),
+        Entry(BrowserAction.ADD_BOOKMARK, R.string.action_add_bookmark),
+        Entry(BrowserAction.BOOKMARKS, R.string.operation_openbookmark),
+        Entry(BrowserAction.BOOKMARKS_DIALOG, R.string.operation_open_bookmarks_dialog),
+        Entry(BrowserAction.HISTORY, R.string.operation_openhistory),
+        Entry(BrowserAction.CLOSE_TAB, R.string.operation_closetab),
+        Entry(BrowserAction.PREVIOUS_TAB, R.string.operation_lasttab),
+        Entry(BrowserAction.NEXT_TAB, R.string.operation_nexttab),
+        Entry(BrowserAction.GO_BACK, R.string.operation_goback),
+        Entry(BrowserAction.GO_FORWARD, R.string.operation_goforward),
+        Entry(BrowserAction.FIND, R.string.action_find),
+        Entry(BrowserAction.TRANSLATE, R.string.action_translate),
+        Entry(BrowserAction.CLOSE_ALL_TABS, R.string.action_close_all_tabs),
+        Entry(BrowserAction.PAGE_UP, R.string.page_up),
+        Entry(BrowserAction.PAGE_DOWN, R.string.page_down),
+        Entry(BrowserAction.SAVE_PAGE, R.string.action_save),
+        Entry(BrowserAction.VIEW_SOURCE, R.string.action_source),
+        Entry(BrowserAction.READ_ALOUD, R.string.read_aloud),
+        Entry(BrowserAction.READER_MODE, R.string.reader_mode),
+        Entry(BrowserAction.SETTINGS, R.string.operation_opensettings),
+        Entry(BrowserAction.DUPLICATE_TAB, R.string.duplicate_tab),
+        Entry(BrowserAction.DOWNLOADS, R.string.operation_opendownloads),
+    ).associateBy { it.action }
+
+    val pickerOrder: List<BrowserAction> = listOf(
+        BrowserAction.NONE,
+        BrowserAction.NEW_TAB,
+        BrowserAction.PREVIOUS_TAB,
+        BrowserAction.NEXT_TAB,
+        BrowserAction.GO_BACK,
+        BrowserAction.GO_FORWARD,
+        BrowserAction.CLOSE_TAB,
+        BrowserAction.CLOSE_ALL_TABS,
+        BrowserAction.DUPLICATE_TAB,
+        BrowserAction.BOOKMARKS,
+        BrowserAction.BOOKMARKS_DIALOG,
+        BrowserAction.HISTORY,
+        BrowserAction.DOWNLOADS,
+        BrowserAction.SETTINGS,
+        BrowserAction.FIND,
+        BrowserAction.TRANSLATE,
+        BrowserAction.READ_ALOUD,
+        BrowserAction.READER_MODE,
+        BrowserAction.ADDRESS_INPUT,
+        BrowserAction.SAVE_PAGE,
+        BrowserAction.RELOAD,
+        BrowserAction.VIEW_SOURCE,
+        BrowserAction.ADD_BOOKMARK,
+        BrowserAction.PAGE_DOWN,
+        BrowserAction.PAGE_UP,
+        BrowserAction.SCROLL_TOP,
+        BrowserAction.SCROLL_BOTTOM,
+    )
+
+    fun title(context: Context, action: BrowserAction): String =
+        entries[action]?.title(context).orEmpty()
 
     sealed class KeyCommand {
-        data class Action(val id: Int) : KeyCommand()
+        data class Action(val action: BrowserAction) : KeyCommand()
         data class SelectTab(val index: Int) : KeyCommand() // -1 means the last tab.
-        object Menu : KeyCommand()
-        object Home : KeyCommand()
-        object Dismiss : KeyCommand()
+        data object Menu : KeyCommand()
+        data object Home : KeyCommand()
+        data object Dismiss : KeyCommand()
     }
 
     /** c8.s6.z9; volume eligibility and key-up handling belong to the active browser surface. */
@@ -42,29 +89,33 @@ object BrowserActions {
         val ctrl = event.isCtrlPressed
         val alt = event.isAltPressed
         val shift = event.isShiftPressed
-        fun action(id: Int) = KeyCommand.Action(id)
+        fun action(a: BrowserAction) = KeyCommand.Action(a)
         return when {
-            key == 3 && alt -> KeyCommand.Home
-            key == 30 && ctrl && shift -> action(7)
-            key == 40 && ctrl -> action(4)
-            key == 46 && ctrl -> action(1)
-            key == 51 && ctrl -> action(9)
-            key == 61 && ctrl -> action(if (shift) 10 else 11)
-            key == 82 && alt -> KeyCommand.Menu
-            key == 84 -> action(4)
-            key == 111 -> KeyCommand.Dismiss
-            key == 135 -> action(1)
-            (key == 21 || key == 22) && alt -> action(if (key == 21) 12 else 13)
-            (key == 24 || key == 25) && volumeAllowed && volumeScrollEnabled -> action(if (key == 24) 17 else 18)
-            key == 48 && ctrl -> action(5)
-            key == 49 && ctrl -> action(20)
-            key == 92 || key == 93 -> action(if (key == 92) 17 else 18)
-            key in 8..16 && ctrl -> KeyCommand.SelectTab(if (key == 16) -1 else key - 8)
-            key == 32 && ctrl -> action(6)
-            key == 34 && ctrl -> action(14)
-            key == 34 && alt -> KeyCommand.Menu
-            key == 35 && ctrl -> action(if (shift) 22 else 21) // find previous/next, not picker entries.
-            key == 36 && ctrl -> action(8)
+            key == KeyEvent.KEYCODE_HOME && alt -> KeyCommand.Home
+            key == KeyEvent.KEYCODE_B && ctrl && shift -> action(BrowserAction.BOOKMARKS)
+            key == KeyEvent.KEYCODE_L && ctrl -> action(BrowserAction.ADDRESS_INPUT)
+            key == KeyEvent.KEYCODE_R && ctrl -> action(BrowserAction.RELOAD)
+            key == KeyEvent.KEYCODE_W && ctrl -> action(BrowserAction.CLOSE_TAB)
+            key == KeyEvent.KEYCODE_TAB && ctrl -> action(if (shift) BrowserAction.PREVIOUS_TAB else BrowserAction.NEXT_TAB)
+            key == KeyEvent.KEYCODE_MENU && alt -> KeyCommand.Menu
+            key == KeyEvent.KEYCODE_SEARCH -> action(BrowserAction.ADDRESS_INPUT)
+            key == KeyEvent.KEYCODE_ESCAPE -> KeyCommand.Dismiss
+            key == KeyEvent.KEYCODE_F5 -> action(BrowserAction.RELOAD)
+            (key == KeyEvent.KEYCODE_DPAD_LEFT || key == KeyEvent.KEYCODE_DPAD_RIGHT) && alt ->
+                action(if (key == KeyEvent.KEYCODE_DPAD_LEFT) BrowserAction.GO_BACK else BrowserAction.GO_FORWARD)
+            (key == KeyEvent.KEYCODE_VOLUME_UP || key == KeyEvent.KEYCODE_VOLUME_DOWN) && volumeAllowed && volumeScrollEnabled ->
+                action(if (key == KeyEvent.KEYCODE_VOLUME_UP) BrowserAction.PAGE_UP else BrowserAction.PAGE_DOWN)
+            key == KeyEvent.KEYCODE_T && ctrl -> action(BrowserAction.NEW_TAB)
+            key == KeyEvent.KEYCODE_U && ctrl -> action(BrowserAction.VIEW_SOURCE)
+            key == KeyEvent.KEYCODE_PAGE_UP || key == KeyEvent.KEYCODE_PAGE_DOWN ->
+                action(if (key == KeyEvent.KEYCODE_PAGE_UP) BrowserAction.PAGE_UP else BrowserAction.PAGE_DOWN)
+            key in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9 && ctrl ->
+                KeyCommand.SelectTab(if (key == KeyEvent.KEYCODE_9) -1 else key - KeyEvent.KEYCODE_1)
+            key == KeyEvent.KEYCODE_D && ctrl -> action(BrowserAction.ADD_BOOKMARK)
+            key == KeyEvent.KEYCODE_F && ctrl -> action(BrowserAction.FIND)
+            key == KeyEvent.KEYCODE_F && alt -> KeyCommand.Menu
+            key == KeyEvent.KEYCODE_G && ctrl -> action(if (shift) BrowserAction.FIND_PREVIOUS else BrowserAction.FIND_NEXT)
+            key == KeyEvent.KEYCODE_H && ctrl -> action(BrowserAction.HISTORY)
             else -> null
         }
     }

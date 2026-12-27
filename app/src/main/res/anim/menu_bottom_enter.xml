@@ -1,4 +1,4 @@
-<set xmlns:android="http://schemas.android.com/apk/res/android" android:duration="@integer/menu_animation_duration">
+<set xmlns:android="http://schemas.android.com/apk/res/android" android:duration="160">
     <alpha android:fromAlpha="0.0" android:toAlpha="1.0" />
     <translate android:interpolator="@android:anim/accelerate_interpolator" android:fromYDelta="120.0" android:toYDelta="0.0" />
 </set>

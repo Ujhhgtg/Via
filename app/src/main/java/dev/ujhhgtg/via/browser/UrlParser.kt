@@ -2,9 +2,9 @@ package dev.ujhhgtg.via.browser
 
 import java.util.Locale
 
-/** Literal i6.h0 parser: component ranges and the original validity predicates. */
+/** URL component parser and validity predicate for omnibox input and link extraction. */
 class UrlParser(input: String?) {
-    val value = input?.trim()
+    val value = input?.let(::trimInput)
     var schemeRange: IntArray? = null; private set
     var userInfoRange: IntArray? = null; private set
     var hostRange: IntArray? = null; private set
@@ -22,17 +22,20 @@ class UrlParser(input: String?) {
     val fragment get() = component(fragmentRange)
     val hasScheme get() = schemeRange != null
     val lastPathComponent get() = component(lastPathRange())
+
     init { parse() }
 
     private fun range(start: Int, end: Int): IntArray? = if (start !in 0..end) null else intArrayOf(start, end)
     private fun component(range: IntArray?): String? = range?.takeIf { it.size >= 2 && it[1] >= it[0] }?.let { value!!.substring(it[0], it[1]) }
+
     fun lastPathRange(): IntArray? {
         val path = pathRange ?: return null
         val text = value!!
         var end = path[1]
-        if (text[end - 1] == '/') end--
+        if (end > path[0] && text[end - 1] == '/') end--
         return range(maxOf(path[0], text.lastIndexOf('/', end - 1) + 1), end)
     }
+
     private fun parse() {
         val text = value
         if (text.isNullOrEmpty()) return
@@ -49,14 +52,14 @@ class UrlParser(input: String?) {
             colon + 3
         }
         if (start >= end) { isValid = valid(); return }
-        fragmentRange = range(text.lastIndexOf('#', end), end)
+        fragmentRange = range(text.indexOf('#', start), end)
         fragmentRange?.let { end = it[0]; it[0]++ }
         queryRange = range(text.indexOf('?', start), end)
         queryRange?.let { end = it[0]; it[0]++ }
         pathRange = range(text.indexOf('/', start), end)
         if (pathRange != null) end = pathRange!![0] else pathRange = intArrayOf(end, end)
         val colon = text.lastIndexOf(':', end)
-        if (colon in 1..<end) {
+        if (colon in (start + 1)..<end) {
             val after = colon + 1
             if (after == end || asciiOnly(text.substring(after, end), 4)) {
                 portRange = range(after, end)
@@ -65,13 +68,14 @@ class UrlParser(input: String?) {
         }
         val at = text.indexOf('@', start)
         var hostStart = start
-        if (at in 1..end) {
+        if (at in (start + 1)..end) {
             userInfoRange = range(start, at)
             if (userInfoRange != null) hostStart = userInfoRange!![1] + 1
         }
         hostRange = range(hostStart, end)
         isValid = valid()
     }
+
     private fun valid(): Boolean {
         val text = value
         if (text.isNullOrEmpty()) return false
@@ -79,25 +83,32 @@ class UrlParser(input: String?) {
         val scheme = scheme
         if (scheme == null) {
             val path = pathRange ?: return false
-            return !(whitespace > 0 && whitespace < path[0]) && validBareHost(host)
+            return whitespace !in 0..<path[0] && validBareHost(host)
         }
         if (scheme == "http" || scheme == "https" || scheme == "ftp") {
             val host = hostRange ?: return false
-            return (whitespace > host[0] || whitespace < 0) && validHostCharacters(this.host, true)
+            if (host[1] <= host[0]) return false
+            val authorityEnd = pathRange?.get(0) ?: text.length
+            return (whitespace < 0 || whitespace >= authorityEnd) && validHostCharacters(this.host, true)
         }
         val path = pathRange
         if (path != null && path[0] == schemeRange!![1] + 1) {
             if (scheme == "javascript" || scheme == "data") return true
             if (scheme == "about" && (path[0] == path[1] || asciiOnly(this.path, 3, "-"))) return true
-            // The decompiled Java drops these OR branches; the smali has if-nez for each.
             return scheme in setOf("view-source", "magnet", "sms", "tel", "mailto", "geo", "tg")
+        }
+        if (scheme == "file") {
+            val pathStart = path?.get(0) ?: return false
+            return (whitespace < 0 || whitespace >= pathStart) && path[1] > path[0]
         }
         return whitespace < 0
     }
+
     private fun validHostCharacters(host: String?, withScheme: Boolean): Boolean {
         val forbidden = if (withScheme) "!#$&\"'()*+,/;<=>?@\\^`{|}~" else "!#$%&\"'()*+,/;<=>?@\\^_`{|}~"
-        return host?.any { it in forbidden } != true
+        return host?.any { it in forbidden || it.isWhitespace() || it == '\u00a0' } != true
     }
+
     private fun validBareHost(host: String?): Boolean {
         if (host.isNullOrEmpty()) return false
         val normalized = normalizeDots(host)
@@ -112,6 +123,7 @@ class UrlParser(input: String?) {
         val suffix = normalized.substring(dot + 1)
         return if (asciiOnly(suffix, 4)) ipv4(normalized) else TopLevelDomains.contains(suffix)
     }
+
     private fun ipv4(host: String): Boolean {
         if (host.length < 7) return false
         var parts = 1
@@ -122,18 +134,25 @@ class UrlParser(input: String?) {
         }
         return parts == 4
     }
+
     private fun schemeRange(start: Int, end: Int): IntArray? {
         if (start !in 0..<end) return null
         val text = value!!
         if (!asciiCharacter(text[start], 3) || !asciiOnly(text.substring(start, end), 7, "+.-")) return null
-        // Retain the source's literal length check even though localhost has nine characters.
-        if (end - start == 7 && text.substring(start, end).lowercase(Locale.ROOT) == "localhost") return null
-        if (text.indexOf('.', start) < end && UrlParser(text.substring(start, end)).isValid) return null
+        val candidate = text.substring(start, end)
+        if (candidate.equals("localhost", ignoreCase = true)) return null
+        val dot = text.indexOf('.', start)
+        if (dot in start..<end && UrlParser(candidate).isValid) return null
         return intArrayOf(start, end)
     }
+
     override fun toString() = "UrlParser{url='$value', scheme=$scheme, userInfo=$userInfo, host=$host, port=$port, path=$path, lastPathComponent=$lastPathComponent, query=$query, fragment=$fragment, validUrl=$isValid}"
 
     companion object {
+        fun trimInput(input: String): String = input.trim {
+            it.isWhitespace() || it == '\u00a0' || it == '\u200b' || it == '\ufeff'
+        }
+
         fun normalizeDots(host: String): String = host.map { if (it == '\u3002' || it == '\uff0e' || it == '\uff61') '.' else it }.joinToString("")
         private fun asciiCharacter(character: Char, flags: Int): Boolean =
             flags and 1 != 0 && character in 'A'..'Z' || flags and 2 != 0 && character in 'a'..'z' || flags and 4 != 0 && character in '0'..'9' ||

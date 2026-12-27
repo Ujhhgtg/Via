@@ -124,4 +124,29 @@ class UpdateRelaunchRecoveryTest {
             ),
         )
     }
+
+    @Test fun doesNotAutoRestoreWhenRestorePromptWasPending() {
+        val fgExit = ExitRecord(ApplicationExitInfo.REASON_PACKAGE_UPDATED, foreground, timestamp = 20_000L)
+        assertFalse(
+            UpdateRelaunchRecovery.shouldAutoRestore(
+                exit = fgExit,
+                lastHandledTimestamp = 0L,
+                lastForegroundPausedAt = 19_500L,
+                isIncognito = false,
+                restorePromptPending = true,
+                now = 25_000L,
+            ),
+        )
+        val cachedExit = ExitRecord(ApplicationExitInfo.REASON_PACKAGE_UPDATED, cached, timestamp = 20_000L)
+        assertFalse(
+            UpdateRelaunchRecovery.shouldAutoRestore(
+                exit = cachedExit,
+                lastHandledTimestamp = 0L,
+                lastForegroundPausedAt = 15_000L,
+                isIncognito = false,
+                restorePromptPending = true,
+                now = 25_000L,
+            ),
+        )
+    }
 }

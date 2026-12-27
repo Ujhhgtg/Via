@@ -13,9 +13,6 @@ import dev.ujhhgtg.via.data.BrowserPreferences
  * user's "restore tabs" preference.
  */
 internal object UpdateRelaunchRecovery {
-    private const val KEY_LAST_HANDLED_EXIT = "last_handled_update_exit_ts"
-    private const val KEY_LAST_FOREGROUND_PAUSED = "last_foreground_paused_ts"
-
     /** Max gap between termination and relaunch when the process was still foreground/visible. */
     internal const val MAX_VISIBLE_RELAUNCH_AGE_MS = 5 * 60 * 1000L
 
@@ -32,7 +29,15 @@ internal object UpdateRelaunchRecovery {
     )
 
     fun recordForegroundPaused(preferences: BrowserPreferences, finishing: Boolean, now: Long = System.currentTimeMillis()) {
-        preferences.putLong(KEY_LAST_FOREGROUND_PAUSED, if (finishing) 0L else now)
+        preferences.lastForegroundPaused = if (finishing) 0L else now
+    }
+
+    /**
+     * Tracks whether the open rows in the session store belong to an unconfirmed "restore tabs?"
+     * prompt rather than tabs the user actively opened or restored in the current session.
+     */
+    fun setRestorePromptPending(preferences: BrowserPreferences, pending: Boolean) {
+        preferences.restorePromptPending = pending
     }
 
     /**
@@ -46,15 +51,17 @@ internal object UpdateRelaunchRecovery {
         now: Long = System.currentTimeMillis(),
     ): Boolean {
         val latest = latestMainProcessExit(context) ?: return false
-        val lastHandled = preferences.getLong(KEY_LAST_HANDLED_EXIT, 0L)
+        val lastHandled = preferences.lastHandledExit
         if (latest.timestamp <= lastHandled) return false
-        preferences.putLong(KEY_LAST_HANDLED_EXIT, latest.timestamp)
-        val lastForegroundPaused = preferences.getLong(KEY_LAST_FOREGROUND_PAUSED, 0L)
+        preferences.lastHandledExit = latest.timestamp
+        val lastForegroundPaused = preferences.lastForegroundPaused
+        val restorePromptPending = preferences.restorePromptPending
         return shouldAutoRestore(
             exit = latest,
             lastHandledTimestamp = lastHandled,
             lastForegroundPausedAt = lastForegroundPaused,
             isIncognito = isIncognito,
+            restorePromptPending = restorePromptPending,
             now = now,
         )
     }
@@ -64,9 +71,10 @@ internal object UpdateRelaunchRecovery {
         lastHandledTimestamp: Long,
         lastForegroundPausedAt: Long,
         isIncognito: Boolean,
+        restorePromptPending: Boolean = false,
         now: Long,
     ): Boolean {
-        if (exit == null || isIncognito) return false
+        if (exit == null || isIncognito || restorePromptPending) return false
         if (exit.timestamp <= lastHandledTimestamp) return false
         val isUpdateExit = exit.reason == ApplicationExitInfo.REASON_PACKAGE_UPDATED ||
             exit.reason == ApplicationExitInfo.REASON_DEPENDENCY_DIED

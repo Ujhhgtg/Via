@@ -12,6 +12,10 @@ import dev.ujhhgtg.via.data.SettingsData
 import dev.ujhhgtg.via.data.SettingsDataRepository
 import dev.ujhhgtg.via.data.SiteConfiguration
 import dev.ujhhgtg.via.data.SiteConfigurationRepository
+import dev.ujhhgtg.via.data.settings.HomeLogoStyle
+import dev.ujhhgtg.via.data.settings.SearchProviderId
+import dev.ujhhgtg.via.data.settings.SettingsMigration
+import dev.ujhhgtg.via.data.settings.UserAgentId
 import dev.ujhhgtg.via.home.HomeBackground
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -41,7 +45,7 @@ class SettingsRecordsCodec(context: Context, private val database: BrowserDataba
             }
         }
         imageMember("backgroundPath", preferences.backgroundHome?.let(::File))
-        if (preferences.logoChoice == 1) {
+        if (preferences.logoChoice == HomeLogoStyle.PICTURE) {
             val logoPath = Regex("file://([^\"]+)").find(preferences.homeTag.orEmpty())?.groupValues?.get(1)
             imageMember("logoPath", logoPath?.let(::File))
         }
@@ -52,13 +56,16 @@ class SettingsRecordsCodec(context: Context, private val database: BrowserDataba
         val settingsData = SettingsDataRepository(database)
         settingsData.list().forEach { item ->
             val value = item.toJson()
-            if ((item.type == SettingsData.USER_AGENT && preferences.userAgentChoice == item.id) ||
-                (item.type == SettingsData.SEARCH_ENGINE && preferences.searchMode == item.id)) value.put("selected", true)
+            if ((item.type == SettingsData.USER_AGENT && preferences.userAgentChoice == UserAgentId.Custom(item.id)) ||
+                (item.type == SettingsData.SEARCH_ENGINE && preferences.searchProvider == SearchProviderId.Custom(item.id))) value.put("selected", true)
             lines += JSONObject().put("settingsData", value).toString()
         }
         SiteConfigurationRepository(database).all().forEach { site ->
-            val config = runCatching { JSONObject(site.data ?: "{}") }.getOrNull() ?: return@forEach
-            if (config.optInt("uachoice") > 0) config.put("uafallback", settingsData.find(config.optInt("uachoice"))?.content.orEmpty())
+            val config = runCatching { JSONObject(site.data ?: "{}") }.getOrDefault(JSONObject())
+            val uaChoice = site.userAgentChoice
+            if (uaChoice is UserAgentId.Custom) {
+                config.put("uafallback", settingsData.find(uaChoice.dbId)?.content.orEmpty())
+            }
             lines += JSONObject().put("siteConf", JSONObject().put(site.domain, config)).toString()
         }
         ScriptStore(context).use { scripts ->
@@ -123,7 +130,7 @@ class SettingsRecordsCodec(context: Context, private val database: BrowserDataba
             }
             imageMember(value.optString("logoPath"))?.let { source ->
                 content.mkdirs(); source.copyTo(File(content, source.name), overwrite = true)
-                preferences.logoChoice = 1
+                preferences.logoChoice = HomeLogoStyle.PICTURE
                 // m9.l.l stores the extraction source p1, confirmed by pristine smali lines143–155.
                 preferences.homeTag = "<img class=\"smaller\" src=\"file://${source.absolutePath}\" />"
             }
@@ -137,20 +144,34 @@ class SettingsRecordsCodec(context: Context, private val database: BrowserDataba
                 val item = SettingsData.fromJson(json)
                 settingsData.findByContent(item.content, item.type)?.let { selected ->
                     when (selected.type) {
-                        SettingsData.USER_AGENT -> { preferences.userAgentChoice = selected.id; preferences.userAgent = selected.content.orEmpty() }
-                        SettingsData.SEARCH_ENGINE -> { preferences.searchMode = selected.id; preferences.searchUrl = selected.content.orEmpty() }
+                        SettingsData.USER_AGENT -> {
+                            preferences.userAgentChoice = UserAgentId.Custom(selected.id)
+                            preferences.userAgent = selected.content.orEmpty()
+                        }
+                        SettingsData.SEARCH_ENGINE -> {
+                            preferences.searchProvider = SearchProviderId.Custom(selected.id)
+                            preferences.searchUrl = selected.content.orEmpty()
+                        }
                     }
                 }
             }
             changed = true
         }
         records.forEach { record -> record.optJSONObject("siteConf")?.let { sites ->
-            sites.keys().forEach { domain -> sites.optJSONObject(domain)?.let { config ->
-                if (config.optInt("uachoice") > 0) {
-                    val fallback = config.optString("uafallback")
+            sites.keys().forEach { domain -> sites.optJSONObject(domain)?.let { rawConfig ->
+                val config = SettingsMigration.migrateSiteConfigurationJson(rawConfig.toString())
+                val uaChoice = config.optString("uachoice", "").takeIf(String::isNotEmpty)?.let(UserAgentId::fromSerialized)
+                if (uaChoice is UserAgentId.Custom) {
+                    val fallback = rawConfig.optString("uafallback")
                     val mapped = settingsData.findByContent(fallback, SettingsData.USER_AGENT)
-                    config.put("uachoice", mapped?.id ?: if (fallback.isEmpty()) -1000 else -999)
-                    if (mapped == null && fallback.isNotEmpty()) config.put("uastring", fallback)
+                    when {
+                        mapped != null -> config.put("uachoice", UserAgentId.Custom(mapped.id).serialized)
+                        fallback.isNotEmpty() -> {
+                            config.put("uachoice", UserAgentId.InlineCustom.serialized)
+                            config.put("uastring", fallback)
+                        }
+                        else -> config.remove("uachoice")
+                    }
                 }
                 SiteConfigurationRepository(database).put(SiteConfiguration(domain, config.toString()))
                 changed = true

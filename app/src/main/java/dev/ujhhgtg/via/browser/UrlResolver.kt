@@ -4,6 +4,7 @@ import android.webkit.URLUtil
 import androidx.core.net.toUri
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
+import java.util.Locale
 
 /** URL and search handling shared by the shell and individual browser tabs. */
 object UrlResolver {
@@ -16,32 +17,52 @@ object UrlResolver {
     const val SEARCH = "v://search"
     const val ERROR_JUMP = "v://error/jump"
     const val TRANSLATOR = "v://translator/translate"
+    const val INSETS_TEST = "v://insets"
 
-    /** The address/intent entry point rejects empty input before original i6.i0.v normalization. */
+    private val INTERNAL_OR_WEB_SCHEMES = setOf(
+        "http", "https", "ftp", "file", "content", "about",
+        "v", "view-source", "javascript", "data", "blob", "moz-extension",
+    )
+
+    fun trimInput(text: String?): String = text?.let(UrlParser::trimInput).orEmpty()
+
+    /** The address/intent entry point rejects empty input before normalization. */
     fun resolveInput(text: String?, searchTemplate: String): String? {
-        val input = text?.trim().orEmpty()
+        val input = trimInput(text)
         return input.takeIf(String::isNotEmpty)?.let { normalizeInput(it, searchTemplate) }
     }
 
-    /** i6.i0.v. A null search template returns unrecognized text verbatim, as settings requires. */
+    /** A null search template returns unrecognized text verbatim, as settings requires. */
     fun normalizeInput(text: String?, searchTemplate: String? = null): String? {
         if (text == null) return null
-        val parsed = UrlParser(text)
-        if (text.isEmpty() || !parsed.isValid) return if (searchTemplate.isNullOrEmpty()) text else search(searchTemplate, text)
+        val trimmed = trimInput(text)
+        val parsed = UrlParser(trimmed)
+        if (trimmed.isEmpty() || !parsed.isValid) return if (searchTemplate.isNullOrEmpty()) text else search(searchTemplate, trimmed)
         val input = parsed.value!!
+        val schemeRange = parsed.schemeRange
         val host = parsed.hostRange
+        val isHttp = !parsed.hasScheme || isHttpUrl(input)
         return buildString {
             if (!parsed.hasScheme) {
                 if (host == null) append("http://")
                 else append(if (usesHttp(UrlParser.normalizeDots(parsed.host ?: input.substring(host[0], host[1])))) "http://" else "https://")
             }
             if (host != null) {
-                append(input.substring(0, host[0]))
+                if (schemeRange != null) {
+                    append(input.substring(schemeRange[0], schemeRange[1]).lowercase(Locale.ROOT))
+                    append(input.substring(schemeRange[1], host[0]))
+                } else {
+                    append(input.substring(0, host[0]))
+                }
                 val value = input.substring(host[0], host[1])
-                append(if (isHttpUrl(input)) UrlPunycode.encodeHost(UrlParser.normalizeDots(value)) else value)
+                append(if (isHttp) UrlPunycode.encodeHost(UrlParser.normalizeDots(value).lowercase(Locale.ROOT)) else value)
                 if (host[1] < input.length) append(input.substring(host[1]))
-            } else if (input.startsWith("javascript:", true)) append("javascript:").append(input.substring(11))
-            else append(input)
+            } else if (schemeRange != null) {
+                append(input.substring(schemeRange[0], schemeRange[1]).lowercase(Locale.ROOT))
+                append(input.substring(schemeRange[1]))
+            } else {
+                append(input)
+            }
         }
     }
 
@@ -49,17 +70,17 @@ object UrlResolver {
         if (host.startsWith('[') || ':' in host || host.count { it == '.' } == 3 && host.all { it == '.' || it in '0'..'9' }) return true
         val length = if (host.last() == '.') host.length - 1 else host.length
         val dot = host.lastIndexOf('.', length - 1)
-        return dot < 0 || when (TopLevelDomains.hash(host.substring(dot + 1, length).lowercase(java.util.Locale.ROOT))) {
-            186586613 -> TopLevelDomains.hash(host.substring(host.lastIndexOf('.', dot - 1) + 1, dot).lowercase(java.util.Locale.ROOT)) == 233246255
+        return dot < 0 || when (TopLevelDomains.hash(host.substring(dot + 1, length).lowercase(Locale.ROOT))) {
+            186586613 -> TopLevelDomains.hash(host.substring(host.lastIndexOf('.', dot - 1) + 1, dot).lowercase(Locale.ROOT)) == 233246255
             233246255, 689013009, 884420632, 1578185509 -> true
             else -> false
         }
     }
 
-    /** i6.g0.e/a: extract HTTP URLs from surrounding text using paired punctuation boundaries. */
+    /** Extract HTTP URLs from surrounding text using paired punctuation boundaries. */
     fun extractUrls(text: String?): List<String> {
         if (text == null || text.length < 8) return emptyList()
-        val input = text.trim()
+        val input = trimInput(text)
         val result = mutableListOf<String>()
         val pairs = "''\"\"{}()[]<>「」『』【】〔〕〖〗〘〙〚〛（）［］｛｝＜＞〈〉《》‘’“”"
         var cursor = 0
@@ -87,10 +108,11 @@ object UrlResolver {
     }
 
     fun search(template: String, query: String): String {
-        if (template.isEmpty() || query.isEmpty()) return query
+        val cleanQuery = trimInput(query)
+        if (template.isEmpty() || cleanQuery.isEmpty()) return cleanQuery
         val index = listOf("%@", "%s", "%S").map(template::indexOf).firstOrNull { it >= 0 } ?: -1
-        if (index == 0 && template.length == 2) return query
-        val encoded = encodeQuery(query.trim())
+        if (index == 0 && template.length == 2) return cleanQuery
+        val encoded = encodeQuery(cleanQuery)
         return if (index >= 0) template.substring(0, index) + encoded + template.substring(index + 2) else template + encoded
     }
 
@@ -102,42 +124,76 @@ object UrlResolver {
 
     fun isHttpUrl(value: String?): Boolean = value?.startsWith("http://", true) == true || value?.startsWith("https://", true) == true
 
-    /** Handles the scheme checks used by the original WebView client. */
+    /** Checks whether [value] targets a `.local` mDNS host or private/link-local/ULA network range. */
+    fun isLocalNetworkUrl(value: String?): Boolean = dev.ujhhgtg.via.common.LocalNetworkAccess.isLocalNetworkUrl(value)
+
+    /**
+     * Extracts a syntactically valid RFC 3986 scheme (`ALPHA *( ALPHA / DIGIT / "+" / "-" / "." )`),
+     * rejecting leading whitespace, invalid characters, and `host:port` prefixes like `localhost:8080`.
+     */
+    fun extractScheme(value: String?): String? {
+        val text = trimInput(value)
+        if (text.isEmpty()) return null
+        val colon = text.indexOf(':')
+        if (colon <= 0 || colon + 1 >= text.length || text[colon + 1].isWhitespace() || text[colon + 1] == '\u00a0') return null
+        val first = text[0]
+        if (first !in 'a'..'z' && first !in 'A'..'Z') return null
+        for (i in 1 until colon) {
+            val c = text[i]
+            val valid = c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c == '+' || c == '-' || c == '.'
+            if (!valid) return null
+        }
+        val candidate = text.substring(0, colon)
+        if (candidate.equals("localhost", ignoreCase = true)) return null
+        if ('.' in candidate && UrlParser(candidate).isValid) return null
+        return candidate.lowercase(Locale.ROOT)
+    }
+
+    /** Handles the scheme checks used by the browser navigation client. */
     fun isLoadable(value: String?): Boolean {
-        val text = value?.trim().orEmpty()
+        val text = trimInput(value)
         if (text.isEmpty()) return false
         if (text.startsWith("view-source:", ignoreCase = true)) return true
-        if (text.startsWith("v://", ignoreCase = true) || text.startsWith("folder://", ignoreCase = true) ||
-            text.startsWith("history://", ignoreCase = true)) return true
+        if (isInternal(text)) return true
         if (runCatching { URLUtil.isValidUrl(text) }.getOrDefault(false)) return true
-        val scheme = runCatching { text.toUri().scheme?.lowercase() }.getOrNull()
-        return scheme in setOf("http", "https", "ftp", "file", "content", "javascript")
+        val scheme = extractScheme(text)
+        return scheme in setOf("http", "https", "ftp", "file", "content", "about", "data", "blob", "javascript")
     }
 
     fun isInternal(value: String?): Boolean {
-        val text = value.orEmpty()
+        val text = trimInput(value)
         return text.startsWith("v://", ignoreCase = true) ||
             text.startsWith("folder://", ignoreCase = true) ||
             text.startsWith("history://", ignoreCase = true)
     }
 
-    fun isExternalScheme(value: String?): Boolean {
-        val scheme = runCatching { value.orEmpty().toUri().scheme?.lowercase() }.getOrNull()
-        return !scheme.isNullOrEmpty() && scheme !in setOf("http", "https", "ftp", "file", "content", "about", "v", "view-source", "javascript", "moz-extension")
+    /** Matches browser-owned/special pages (home, blank, internal files, v://, moz-extension:) that should not expose URL copy actions. */
+    fun isLocalPage(value: String?, filesPath: String): Boolean {
+        val text = trimInput(value)
+        if (text.isEmpty()) return true
+        return text.startsWith("file://$filesPath/") ||
+            text.startsWith("about:", ignoreCase = true) ||
+            text.startsWith("moz-extension:", ignoreCase = true) ||
+            isInternal(text)
     }
 
-    fun host(value: String?): String? = runCatching { value.orEmpty().toUri().host?.lowercase() }.getOrNull()
+    fun isExternalScheme(value: String?): Boolean {
+        val scheme = extractScheme(value) ?: return false
+        return scheme !in INTERNAL_OR_WEB_SCHEMES
+    }
+
+    fun host(value: String?): String? = runCatching { trimInput(value).toUri().host?.lowercase() }.getOrNull()
 
     /** SiteConf keys include the port, as in i6.i0.e and the permission client e8.y0. */
     fun siteKey(value: String?): String? = runCatching {
-        val uri = value.orEmpty().toUri()
+        val uri = trimInput(value).toUri()
         val host = uri.host?.lowercase() ?: return null
         if (uri.port == -1) host else "$host:${uri.port}"
     }.getOrNull()
 
     /** Extracts the payload used by common download-manager schemes. */
     fun unwrapDownloadScheme(value: String?): String? {
-        val text = value?.trim().orEmpty()
+        val text = trimInput(value)
         if (text.isEmpty()) return null
         return when {
             text.startsWith("thunder://", ignoreCase = true) -> decodeBase64Payload(text.substring(10))?.removePrefix("AA")
@@ -156,5 +212,4 @@ object UrlResolver {
 
     private fun encodeQuery(value: String): String =
         URLEncoder.encode(value, StandardCharsets.UTF_8.name()).replace("+", "%20")
-
 }

@@ -7,6 +7,7 @@ import dev.ujhhgtg.via.browser.script.ScriptStore
 import dev.ujhhgtg.via.data.BrowserPreferences
 import dev.ujhhgtg.via.data.SessionTab
 import dev.ujhhgtg.via.data.SiteConfiguration
+import dev.ujhhgtg.via.data.settings.AppFlags
 import dev.ujhhgtg.via.engine.EnginePage
 import dev.ujhhgtg.via.engine.Engines
 import dev.ujhhgtg.via.engine.FileChooserRequest
@@ -113,7 +114,7 @@ class TabController(
 
     // Pages need the host's themed context for popup/window and file chooser behavior.
     private val appContext = context
-    private val filterEngine = dev.ujhhgtg.via.browser.filter.FilterRuntime.get(appContext, preferences.appFlags and 64 != 0)
+    private val filterEngine = dev.ujhhgtg.via.browser.filter.FilterRuntime.get(appContext, preferences.appFlags and AppFlags.BUILTIN_FILTERS != 0)
     private val filterStatistics = FilterStatistics(preferences)
     @Volatile private var allowedBlockedPageHosts: Set<String> = emptySet()
     private val scripts = ScriptManager(ScriptStore(appContext))
@@ -133,7 +134,12 @@ class TabController(
         var internalDocumentUrl: String? = null,
         var logicalUrl: String? = null,
     )
-    private class TabHistory(val pages: MutableList<PageState>, var current: Int, original: SessionTab? = null) {
+    private class TabHistory(
+        val pages: MutableList<PageState>,
+        var current: Int,
+        original: SessionTab? = null,
+        var sessionDirty: Boolean = original?.filePath.isNullOrEmpty(),
+    ) {
         val saved = PendingSessionSnapshot.SavedRow(original)
     }
     private val histories = LinkedHashMap<Long, TabHistory>()
@@ -195,7 +201,10 @@ class TabController(
         host.onPageCreated(tab)
         if (select || (activateIfFirst && selectedId == null)) {
             val previous = selectedId?.let(tabs::get)
-            if (previous?.id != id) previous?.let { controllers[it.id]?.deactivate() }
+            if (previous?.id != id) previous?.let {
+                histories[it.id]?.sessionDirty = true
+                controllers[it.id]?.deactivate()
+            }
             selectedId = id
             controller.activate()
         }
@@ -248,7 +257,10 @@ class TabController(
     fun select(id: Long): BrowserTab? {
         if (!tabs.containsKey(id)) return null
         val previous = selectedId?.let(tabs::get)
-        if (previous?.id != id) previous?.let { controllers[it.id]?.deactivate() }
+        if (previous?.id != id) previous?.let {
+            histories[it.id]?.sessionDirty = true
+            controllers[it.id]?.deactivate()
+        }
         selectedId = id
         val tab = tabs[id]
         tab?.let { controllers[id]?.activate() }
@@ -326,13 +338,17 @@ class TabController(
     }
 
     private fun navigateResolved(tab: BrowserTab, target: String, referer: String?): String {
-        if (UrlResolver.isInternal(target) || target.equals(UrlResolver.HOME, ignoreCase = true)) {
+        if (UrlResolver.isInternal(target) ||
+            target.equals(UrlResolver.HOME, ignoreCase = true) ||
+            target.equals("about:bookmarks", ignoreCase = true)
+        ) {
             tab.update(target)
             host.onInternalUrl(tab, target)
             return target
         }
         val page = tab.page
         val source = page.url
+        histories[tab.id]?.sessionDirty = true
         if (target == source) {
             // r4.d.v reloads an identical explicit URL without creating/discarding segments.
             controllers[tab.id]?.reloadPreferences(target)
@@ -363,6 +379,7 @@ class TabController(
         if (tab.id !in tabs) return
         val source = tab.page.url
         val currentState = histories.getValue(tab.id).let { it.pages[it.current] }
+        histories[tab.id]?.sessionDirty = true
         if (source == documentUrl) {
             tab.requestedUrl = logicalUrl
             tab.internalDocumentUrl = documentUrl
@@ -389,6 +406,7 @@ class TabController(
     private fun retainPage(tab: BrowserTab, target: String, referer: String?, logicalUrl: String? = null,
         freezePreviousForward: Boolean = false, initialTitle: String? = null) {
         val history = histories.getValue(tab.id)
+        history.sessionDirty = true
         val oldPage = history.pages[history.current]
         if (freezePreviousForward) oldPage.nativeForwardAllowance = 0 // H(..., 0) calls the old view's o().
         discardForwardPages(tab)
@@ -443,7 +461,7 @@ class TabController(
     fun resume() { selected?.let { controllers[it.id]?.resume() } }
 
     fun reloadPreferences() {
-        dev.ujhhgtg.via.browser.filter.FilterRuntime.get(appContext, preferences.appFlags and 64 != 0)
+        dev.ujhhgtg.via.browser.filter.FilterRuntime.get(appContext, preferences.appFlags and AppFlags.BUILTIN_FILTERS != 0)
         tabs.values.forEach { controllers[it.id]?.reloadPreferences(it.internalDocumentUrl ?: it.url) }
     }
 
@@ -477,13 +495,41 @@ class TabController(
         }
     }
 
-    /** Capture on the UI thread, then call writeFiles on the persistence worker (c8.ua.N1). */
-    fun captureSessionSnapshot(now: Long = System.currentTimeMillis()): PendingSessionSnapshot = PendingSessionSnapshot(
-        SessionState.directory(appContext), all.filter { SessionState.acceptsUrl(appContext, it.url) }.map { tab ->
-            val saved = histories.getValue(tab.id).saved
-            PendingSessionSnapshot.Entry(SessionTab(tab.sessionId, tab.url, tab.title, saved.value?.filePath,
-                privacyPolicy.openSessionFlags(tab.url, tab.id == selectedId), now), captureOriginalState(tab), saved)
-        })
+    /**
+     * Capture on the UI thread, then call writeFiles on the dedicated session worker (c8.ua.N1).
+     * Only dirty tabs, tabs missing an on-disk state file, and (when [captureSelected] is true)
+     * the currently selected tab serialize their engine state; untouched background tabs reuse
+     * their existing on-disk state file.
+     */
+    fun captureSessionSnapshot(
+        now: Long = System.currentTimeMillis(),
+        captureSelected: Boolean = false,
+    ): PendingSessionSnapshot = PendingSessionSnapshot(
+        SessionState.directory(appContext),
+        all.filter { SessionState.acceptsUrl(appContext, it.url) }.map { tab ->
+            val history = histories.getValue(tab.id)
+            val saved = history.saved
+            val needsCapture = history.sessionDirty ||
+                saved.value?.filePath.isNullOrEmpty() ||
+                (captureSelected && tab.id == selectedId)
+            val state = if (needsCapture) {
+                history.sessionDirty = false
+                captureOriginalState(tab)
+            } else null
+            PendingSessionSnapshot.Entry(
+                SessionTab(
+                    tab.sessionId,
+                    tab.url,
+                    tab.title,
+                    saved.value?.filePath,
+                    privacyPolicy.openSessionFlags(tab.url, tab.id == selectedId),
+                    now,
+                ),
+                state,
+                saved,
+            )
+        },
+    )
 
     /** c8.ua.K1: a closed row is retained only for a recordable, non-generated URL. */
     fun captureClosedSession(tab: BrowserTab, now: Long = System.currentTimeMillis()): PendingSessionSnapshot? {
@@ -522,7 +568,9 @@ class TabController(
         tab.title = row.title.orEmpty()
         val history = original?.let { historyFrom(it, row) }
         if (original == null || history == null || history.pages.isEmpty()) {
-            histories[tab.id]?.let { existing -> histories[tab.id] = TabHistory(existing.pages, existing.current, row) }
+            histories[tab.id]?.let { existing ->
+                histories[tab.id] = TabHistory(existing.pages, existing.current, row, sessionDirty = true)
+            }
             navigate(tab, row.url ?: preferences.home)
         } else {
             histories[tab.id] = history
@@ -580,16 +628,19 @@ class TabController(
         val currentPage = history.pages[history.current]
         if (direction < 0 && current.canGoBack) {
             if (currentPage.nativeForwardAllowance < Int.MAX_VALUE) currentPage.nativeForwardAllowance++
+            history.sessionDirty = true
             current.goBack()
             return true
         }
         if (direction > 0 && currentPage.nativeForwardAllowance > 0 && current.canGoForward) {
             currentPage.nativeForwardAllowance--
+            history.sessionDirty = true
             current.goForward()
             return true
         }
         val next = history.current + direction
         if (next !in history.pages.indices) return false
+        history.sessionDirty = true
         controllers[tab.id]?.deactivate()
         history.pages[history.current].lastActiveAt = android.os.SystemClock.elapsedRealtime()
         history.current = next
@@ -637,6 +688,7 @@ class TabController(
     private fun popUncommittedRetainedPage(tab: BrowserTab): Boolean {
         val history = histories[tab.id] ?: return false
         if (history.current <= 0 || !tab.page.url.isNullOrBlank()) return false
+        history.sessionDirty = true
         val dead = history.pages.removeAt(history.current)
         dead.controller?.destroy()
         history.current -= 1
@@ -682,6 +734,7 @@ class TabController(
             return true
         }
         val targetUrl = fallbackUrl.takeIf(String::isNotBlank) ?: preferences.home
+        history.sessionDirty = true
         val fresh = newController({ tab }, targetUrl)
         segment.controller?.destroy()
         segment.controller = fresh
@@ -771,6 +824,7 @@ class TabController(
         }
         override fun onPageStarted(page: EnginePage, url: String) {
             if (tab().page !== page) return
+            histories[tab().id]?.sessionDirty = true
             tab().update(url = url)
             if ((url.startsWith("http://") || url.startsWith("https://")) &&
                 url.substringBefore('?').lowercase().endsWith(".user.js")) {
@@ -783,6 +837,7 @@ class TabController(
             host.getVisited(tab(), urls)
         override fun onPageFinished(page: EnginePage, url: String, title: String?) {
             if (tab().page !== page) return
+            histories[tab().id]?.sessionDirty = true
             val effectiveUrl = page.url?.takeIf(String::isNotBlank) ?: url
             if (effectiveUrl != "about:blank" || page.url == "about:blank") {
                 tab().update(url = effectiveUrl, title = title)
@@ -793,6 +848,7 @@ class TabController(
         }
         override fun onLocationChanged(page: EnginePage, url: String) {
             if (tab().page !== page) return
+            histories[tab().id]?.sessionDirty = true
             tab().update(url = url)
             host.onLocationChanged(tab(), tab().displayUrl(url))
         }
@@ -800,6 +856,7 @@ class TabController(
             recoverRenderProcess(tab(), page)
         override fun onReceivedTitle(page: EnginePage, title: String) {
             if (tab().page !== page) return
+            histories[tab().id]?.sessionDirty = true
             tab().update(title = title)
             // e8.n0.w -> s6.g0 clears ua.v on titles from any non-home document,
             // including a background tab; the generated homepage is exempt.

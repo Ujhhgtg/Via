@@ -73,7 +73,7 @@ class ResourceDocument(private val context: Context, private val preferences: Br
 
         /** The page-type-6 branch of u9.d.g, including background-theme overrides and RTL. */
         internal fun css(dark: Boolean, backgroundBits: Int, color: Int, rtl: Boolean): String {
-            val lightBackground = if (backgroundBits and 128 != 0) backgroundBits and 256 != 0 else HomeDesign.isLight(color)
+            val lightBackground = HomeDesign.isLightBackground(backgroundBits, color)
             val lightInk = dark || !lightBackground
             val primary = "color: ${if (lightInk) "#fafafa" else "#1b1b1b"};"
             val secondary = "color: ${if (lightInk) "#d5d5d5" else "#2b2b2b"};"

@@ -5,6 +5,32 @@ import dev.ujhhgtg.via.engine.EnginePage
 import org.json.JSONObject
 import java.util.Locale
 
+enum class ReaderState {
+    UNAVAILABLE,
+    AVAILABLE,
+    ACTIVE,
+    AUTO_ENTER;
+
+    val isAvailable: Boolean get() = this != UNAVAILABLE
+    val isActive: Boolean get() = this == ACTIVE
+
+    companion object {
+        fun fromJsCode(code: Int): ReaderState = when (code) {
+            1 -> AVAILABLE
+            3 -> ACTIVE
+            5 -> AUTO_ENTER
+            else -> UNAVAILABLE
+        }
+    }
+}
+
+enum class ReaderShowOutcome {
+    SHOWN,
+    JS_BLOCKED,
+    NOT_READY,
+    UNSUPPORTED_URL,
+}
+
 /** Runs the original i6/w JavaScript; the reader remains an overlay on the current document. */
 class ReaderMode(context: Context) {
     private val assets = context.applicationContext.assets
@@ -16,19 +42,19 @@ class ReaderMode(context: Context) {
         if (!url.startsWith("http://", true) && !url.startsWith("https://", true)) { callback(false); return }
         val setup = asset("readability.js") + "\n" + styleScript("__via_reader__", asset("reader.css")) + "\n" +
             styleScript("__via_reader_custom__", style(backgroundColor, textSize, customCss)) + "\n" + asset("enter.js")
-        evaluate(webView, asset("active.js"), setup) { callback(it?.optInt("value") == 3) }
+        evaluate(webView, asset("active.js"), setup) { callback(ReaderState.fromJsCode(it?.optInt("value") ?: 0).isActive) }
     }
 
     fun exit(webView: EnginePage, callback: () -> Unit = {}) = evaluate(webView, "true", asset("exit.js")) { callback() }
 
     /** i6.c0.j/k: injects the source reader stylesheet, then runs w.a.j. */
-    fun showFromMenu(webView: EnginePage, callback: (Int) -> Unit) {
-        if (!webView.javaScriptEnabled) { callback(1); return }
-        if (!dev.ujhhgtg.via.browser.UrlResolver.isHttpUrl(webView.url)) { callback(4); return }
+    fun showFromMenu(webView: EnginePage, callback: (ReaderShowOutcome) -> Unit) {
+        if (!webView.javaScriptEnabled) { callback(ReaderShowOutcome.JS_BLOCKED); return }
+        if (!dev.ujhhgtg.via.browser.UrlResolver.isHttpUrl(webView.url)) { callback(ReaderShowOutcome.UNSUPPORTED_URL); return }
         webView.evaluate(styleScript("__via_reader__", asset("reader.css")), null)
         // i6.e.d always supplies a null error as the callback's second argument;
         // c0.k tests that error, not the script's returned value.
-        webView.evaluate(asset("enter.js")) { callback(0) }
+        webView.evaluate(asset("enter.js")) { callback(ReaderShowOutcome.SHOWN) }
     }
 
     fun applyStyle(webView: EnginePage, backgroundColor: Int, textSize: Int, customCss: String = "") =
@@ -42,9 +68,11 @@ class ReaderMode(context: Context) {
         webView.evaluate(asset("readerable.js")) { callback(true) }
     }
     /** i6.c0.g: checks existing reader state without resetting document scripts. */
-    fun detectPrepared(webView: EnginePage, callback: (Int) -> Unit) {
+    fun detectPrepared(webView: EnginePage, callback: (ReaderState) -> Unit) {
         val url = webView.url.orEmpty()
-        if (!webView.javaScriptEnabled || !url.startsWith("http://", true) && !url.startsWith("https://", true)) { callback(0); return }
+        if (!webView.javaScriptEnabled || !url.startsWith("http://", true) && !url.startsWith("https://", true)) {
+            callback(ReaderState.UNAVAILABLE); return
+        }
         val path = dev.ujhhgtg.via.browser.UrlParser(url).path.orEmpty()
         val javascript = path.substringAfterLast('/', "").substringAfterLast('.', "").lowercase(Locale.ROOT) == "js"
         val excluded = !javascript && (
@@ -53,7 +81,7 @@ class ReaderMode(context: Context) {
             url.contains(".google.com/") && url.contains("/search?") || url.contains(".metaso.cn/") && url.contains("/search/") ||
             url.contains("://tool.lu/") || url.endsWith(".user.js"))
         webView.evaluate(asset(if (excluded) "active.js" else "detect.js")) { result ->
-            callback(result?.removeSurrounding("\"")?.trim()?.toIntOrNull() ?: 0)
+            callback(ReaderState.fromJsCode(result.removeSurrounding("\"").trim().toIntOrNull() ?: 0))
         }
     }
 

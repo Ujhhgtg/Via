@@ -2,44 +2,35 @@ package dev.ujhhgtg.via.video
 
 import dev.ujhhgtg.via.engine.EnginePage
 
-/** The c8.pb fullscreen-video bridge. */
-class FullscreenVideoController(
-    private val controls: FullscreenVideoControls,
-    private val webView: EnginePage,
-    private val gesturesEnabled: Boolean,
-    private val toolbarEnabled: Boolean,
-    private val systemOrientation: Int,
-) {
-    fun bind() {
-        controls.setSystemOrientation(systemOrientation)
-        controls.setControllerCallback(null)
-        webView.evaluate(VideoScripts.metadata()) metadata@{ raw ->
-            val metadata = parseMetadata(raw) ?: run {
-                controls.setVideoSize(16, 9)
-                return@metadata
-            }
+/** Pure metadata/controller loader for fullscreen video overlays. */
+object FullscreenVideoController {
+    data class Metadata(
+        val isVideo: Boolean,
+        val duration: Float,
+        val rate: Float,
+        val width: Int,
+        val height: Int,
+        val actions: FullscreenVideoActions?,
+    )
 
-            if (metadata.duration > 0f && controls.isShown) {
-                controls.setSpeedAdjustable(true)
-                controls.setProgressGestureEnabled(gesturesEnabled)
-                controls.setControllerCallback(VideoBridge(webView, metadata.duration, metadata.rate))
+    fun load(webView: EnginePage, onLoaded: (Metadata) -> Unit) {
+        webView.evaluate(VideoScripts.metadata()) { raw ->
+            val parsed = parseMetadata(raw)
+            if (parsed == null) {
+                onLoaded(Metadata(isVideo = false, duration = 0f, rate = 1f, width = 16, height = 9, actions = null))
+                return@evaluate
             }
-            controls.setVolumeGestureEnabled(gesturesEnabled)
-            controls.setBrightnessGestureEnabled(gesturesEnabled)
-            controls.setVideoSize(metadata.width, metadata.height)
-            controls.setToolbarEnabled(toolbarEnabled)
+            val actions = if (parsed.duration > 0f) VideoBridge(webView, parsed.duration, parsed.rate) else null
+            onLoaded(parsed.copy(isVideo = true, actions = actions))
         }
     }
 
-    private data class Metadata(val duration: Float, val rate: Float, val width: Int, val height: Int)
-
     /** Mirrors pb.a's partial-default parser, including Infinity's -1 duration. */
-    private fun parseMetadata(raw: String): Metadata? {
+    fun parseMetadata(raw: String): Metadata? {
         var value = raw
         if (value.length > 1 && value.first() == value.last() && value.first() == '"') {
             value = value.substring(1, value.length - 1)
         }
-        // String.split(",") in the original Java bytecode drops trailing empty fields.
         val parts = value.split(",").dropLastWhile { it.isEmpty() }
         if (parts.size <= 2) return null
 
@@ -57,8 +48,7 @@ class FullscreenVideoController(
             width = parts[2].toInt()
             height = parts[3].toInt()
         } catch (_: Exception) {
-            // pb keeps defaults for fields which were not reached by the failure.
         }
-        return Metadata(duration, rate, width, height)
+        return Metadata(isVideo = true, duration = duration, rate = rate, width = width, height = height, actions = null)
     }
 }

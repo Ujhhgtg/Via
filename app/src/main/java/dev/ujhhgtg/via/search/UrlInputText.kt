@@ -1,8 +1,9 @@
 package dev.ujhhgtg.via.search
 
+import dev.ujhhgtg.via.browser.UrlPunycode
 import java.net.URLDecoder
 
-/** i6.g0.f/g and i6.u.a: editable Unicode URLs and original search-template extraction. */
+/** Editable Unicode URL formatter (IDN + safe percent-decoding) and search-query extraction. */
 internal object UrlInputText {
     fun isInternalDocument(url: String, filesPath: String): Boolean {
         val prefix = "file://$filesPath/"
@@ -14,28 +15,209 @@ internal object UrlInputText {
         if (fragment > 0) name = name.substring(0, fragment)
         return name in setOf("homepage.html", "homepage2.html", "bookmarks.html", "folder.html", "history.html", "catalog.html", "log.html", "res.html", "save.html", "about.html", "blank.html", "images.html")
     }
-    fun decode(value: String): String = runCatching { URLDecoder.decode(value, "UTF-8").takeUnless { '\ufffd' in it } ?: value }.getOrDefault(value)
-    fun display(value: String): String {
-        if (value.length < 8) return value
-        val separator = value.indexOf("://")
-        if (separator < 4) return value
-        if (separator >= 5 && !value.substring(separator - 5, separator).equals("https", true) && !value.substring(separator - 4, separator).equals("http", true)) return value
-        val start = separator + 3
-        val slash = value.indexOf('/', start)
-        val punycode = value.indexOf("xn--", start).takeIf { it <= 0 || it < slash } ?: -1
-        if (slash < 0) return if (punycode < 0) value else value.substring(0, start) + unicodeHost(value.substring(start))
-        val percent = value.indexOf('%', slash + 1)
-        if (punycode < 0 && percent < 0) return value
-        val host = if (punycode > 0) value.substring(0, start) + unicodeHost(value.substring(start, slash)) else value.substring(0, slash)
-        return host + if (percent > 0) value.substring(slash, percent) + decode(value.substring(percent)) else value.substring(slash)
+
+    /** Form-style decoding for extracted search query parameters (where `+` represents space). */
+    fun decode(value: String): String = runCatching {
+        URLDecoder.decode(value, "UTF-8").takeUnless { '\ufffd' in it } ?: value
+    }.getOrDefault(value)
+
+    /**
+     * Formats a network URL for human-readable display/editing:
+     * - Decodes safe IDN (`xn--`) host labels via [UrlPunycode.decodeHost] (including URLs without a trailing slash).
+     * - Decodes only safe non-ASCII UTF-8 percent-encoded sequences in path/query/fragment,
+     *   preserving literal `+`, ASCII reserved delimiters (`%2F`, `%3F`, `%26`, `%23`, `%2B`, `%25`, `%20`, etc.),
+     *   invisible/bidi control characters, and malformed `%` sequences so round-tripping never corrupts the URL.
+     */
+    fun display(value: String, checkSpoof: Boolean = true): String {
+        val parts = parseDisplayParts(value) ?: return value
+        val rawHost = value.substring(parts.hostStart, parts.authorityEnd)
+        val displayHost = UrlPunycode.decodeHost(rawHost, checkSpoof = checkSpoof)
+
+        val suffix = value.substring(parts.authorityEnd)
+        val displaySuffix = if ('%' in suffix) decodePercentSafe(suffix) else suffix
+
+        if (displayHost == rawHost && displaySuffix == suffix) return value
+        return buildString(value.length) {
+            append(value, 0, parts.hostStart)
+            append(displayHost)
+            append(displaySuffix)
+        }
     }
+
+    /**
+     * Fast early-exit check equivalent to `display(value, checkSpoof) != value`, avoiding
+     * full-URL decoding and intermediate string allocations when probing menu/button actions.
+     */
+    fun hasReadableDifference(value: String, checkSpoof: Boolean = true): Boolean {
+        val parts = parseDisplayParts(value) ?: return false
+        if (UrlPunycode.hasDecodableHost(value, parts.hostStart, parts.authorityEnd, checkSpoof = checkSpoof)) {
+            return true
+        }
+        return hasSafePercentEscapes(value, parts.authorityEnd)
+    }
+
+    private data class DisplayParts(val hostStart: Int, val authorityEnd: Int)
+
+    private fun parseDisplayParts(value: String): DisplayParts? {
+        val separator = value.indexOf("://")
+        if (separator <= 0 || !isSupportedDisplayScheme(value, separator)) return null
+        val authorityStart = separator + 3
+        if (authorityStart >= value.length) return null
+
+        var authorityEnd = value.length
+        for (i in authorityStart until value.length) {
+            val c = value[i]
+            if (c == '/' || c == '?' || c == '#') {
+                authorityEnd = i
+                break
+            }
+        }
+        val userInfoAt = value.indexOf('@', authorityStart).takeIf { it in authorityStart..<authorityEnd }
+        val hostStart = if (userInfoAt != null) userInfoAt + 1 else authorityStart
+        return DisplayParts(hostStart, authorityEnd)
+    }
+
+    private fun isSupportedDisplayScheme(value: String, separator: Int): Boolean =
+        (separator == 4 && value.regionMatches(0, "http", 0, 4, ignoreCase = true)) ||
+            (separator == 5 && value.regionMatches(0, "https", 0, 5, ignoreCase = true)) ||
+            (separator == 3 && value.regionMatches(0, "ftp", 0, 3, ignoreCase = true))
+
+    private fun hasSafePercentEscapes(value: String, start: Int): Boolean {
+        var i = value.indexOf('%', start)
+        while (i >= 0) {
+            val b0 = parsePercentByte(value, i)
+            val next = when {
+                b0 < 0 -> i + 1
+                b0 < 0x80 -> i + 3
+                else -> {
+                    val decoded = decodeUtf8PercentCodePoint(value, i, b0)
+                    if (decoded != null) {
+                        if (isSafeDisplayCodePoint(decoded.codePoint)) return true
+                        i + decoded.byteCount * 3
+                    } else {
+                        i + 3
+                    }
+                }
+            }
+            i = value.indexOf('%', next)
+        }
+        return false
+    }
+
+    /**
+     * Percent-decodes only valid UTF-8 sequences that represent safe, printable non-ASCII Unicode
+     * code points. Literal `+` is untouched, all ASCII percent-escapes (`%20`, `%2F`, `%26`, `%2B`,
+     * `%25`, `%3F`, `%23`, etc.) remain encoded, and invalid or unsafe sequences are preserved verbatim.
+     */
+    fun decodePercentSafe(value: String): String {
+        if ('%' !in value) return value
+        val len = value.length
+        val out = StringBuilder(len)
+        var i = 0
+        while (i < len) {
+            if (value[i] != '%') {
+                out.append(value[i])
+                i++
+                continue
+            }
+            val b0 = parsePercentByte(value, i)
+            if (b0 < 0) {
+                out.append('%')
+                i++
+                continue
+            }
+            // Keep all ASCII percent-escapes intact so reserved delimiters, spaces, and controls never break URL structure.
+            if (b0 < 0x80) {
+                out.append(value, i, i + 3)
+                i += 3
+                continue
+            }
+            // Attempt to decode one multi-byte UTF-8 sequence starting at i.
+            val decoded = decodeUtf8PercentCodePoint(value, i, b0)
+            if (decoded != null && isSafeDisplayCodePoint(decoded.codePoint)) {
+                out.appendCodePoint(decoded.codePoint)
+                i += decoded.byteCount * 3
+            } else if (decoded != null) {
+                out.append(value, i, i + decoded.byteCount * 3)
+                i += decoded.byteCount * 3
+            } else {
+                out.append(value, i, i + 3)
+                i += 3
+            }
+        }
+        return out.toString()
+    }
+
+    private data class DecodedUtf8(val codePoint: Int, val byteCount: Int)
+
+    private fun decodeUtf8PercentCodePoint(s: String, start: Int, b0: Int): DecodedUtf8? {
+        return when {
+            b0 in 0xC2..0xDF -> {
+                val b1 = parsePercentByte(s, start + 3)
+                if (b1 !in 0x80..0xBF) return null
+                val cp = ((b0 and 0x1F) shl 6) or (b1 and 0x3F)
+                DecodedUtf8(cp, 2)
+            }
+            b0 in 0xE0..0xEF -> {
+                val b1 = parsePercentByte(s, start + 3)
+                val b2 = parsePercentByte(s, start + 6)
+                if (b1 !in 0x80..0xBF || b2 !in 0x80..0xBF) return null
+                // Reject overlong 3-byte sequences and UTF-16 surrogates.
+                if (b0 == 0xE0 && b1 < 0xA0) return null
+                if (b0 == 0xED && b1 >= 0xA0) return null
+                val cp = ((b0 and 0x0F) shl 12) or ((b1 and 0x3F) shl 6) or (b2 and 0x3F)
+                DecodedUtf8(cp, 3)
+            }
+            b0 in 0xF0..0xF4 -> {
+                val b1 = parsePercentByte(s, start + 3)
+                val b2 = parsePercentByte(s, start + 6)
+                val b3 = parsePercentByte(s, start + 9)
+                if (b1 !in 0x80..0xBF || b2 !in 0x80..0xBF || b3 !in 0x80..0xBF) return null
+                // Reject overlong 4-byte sequences and code points above U+10FFFF.
+                if (b0 == 0xF0 && b1 < 0x90) return null
+                if (b0 == 0xF4 && b1 >= 0x90) return null
+                val cp = ((b0 and 0x07) shl 18) or ((b1 and 0x3F) shl 12) or ((b2 and 0x3F) shl 6) or (b3 and 0x3F)
+                DecodedUtf8(cp, 4)
+            }
+            else -> null
+        }
+    }
+
+    private fun parsePercentByte(s: String, index: Int): Int {
+        if (index + 2 >= s.length || s[index] != '%') return -1
+        val hi = hexDigit(s[index + 1])
+        val lo = hexDigit(s[index + 2])
+        if (hi < 0 || lo < 0) return -1
+        return (hi shl 4) or lo
+    }
+
+    private fun hexDigit(c: Char): Int = when (c) {
+        in '0'..'9' -> c - '0'
+        in 'a'..'f' -> c - 'a' + 10
+        in 'A'..'F' -> c - 'A' + 10
+        else -> -1
+    }
+
+    private fun isSafeDisplayCodePoint(cp: Int): Boolean {
+        if (cp < 0x80 || !Character.isValidCodePoint(cp)) return false
+        if (Character.isISOControl(cp) || Character.isWhitespace(cp)) return false
+        if (cp == 0x00A0 || cp == 0x3000 || cp == 0xFFFD) return false
+        val type = Character.getType(cp)
+        return type != Character.CONTROL.toInt() &&
+            type != Character.FORMAT.toInt() &&
+            type != Character.PRIVATE_USE.toInt() &&
+            type != Character.SURROGATE.toInt() &&
+            type != Character.UNASSIGNED.toInt() &&
+            type != Character.LINE_SEPARATOR.toInt() &&
+            type != Character.PARAGRAPH_SEPARATOR.toInt()
+    }
+
     fun extractSearch(url: String, template: String): String? {
         if (url.isEmpty() || template.isEmpty()) return null
         val templatePath = template.indexOf('/', 8)
         if (templatePath > 0) {
             val urlPath = url.indexOf('/', 8)
             if (urlPath < 0) return null
-            // The loop bounds in JADX are reversed; original smali uses if-ge to end this loop.
             val sameHost = urlPath == templatePath && url.startsWith(template.substring(0, templatePath - 1))
             if (!sameHost && listOf(".baidu.com", ".bing.com", "/www.google.com", ".sogou.com").none {
                     template.lastIndexOf(it, templatePath) > 0 && url.lastIndexOf(it, urlPath) > 0
@@ -70,60 +252,7 @@ internal object UrlInputText {
         val end = value.indexOf(shape.substring(part + 2))
         return if (end < part) null else decode(value.substring(part, end))
     }
-    /** i6.v.b/c: the source decoder retains UTF-16 char insertion and literal null for invalid labels. */
-    private fun unicodeHost(value: String): String {
-        var at = value.indexOf("xn--")
-        if (at < 0) return value
-        val end = value.indexOf('/', at).takeIf { it >= 0 } ?: value.length
-        val output = StringBuilder(value.substring(0, at))
-        var labelEnd: Int
-        while (true) {
-            val from = at + 4
-            labelEnd = minOf(value.indexOf('.', from), end)
-            if (labelEnd < 0) labelEnd = minOf(value.indexOf(':', from), end)
-            if (labelEnd < 0) labelEnd = end
-            output.append(decodeLabel(value.substring(at, labelEnd)))
-            at = value.indexOf("xn--", from)
-            if (at !in 0..<end) break
-            output.append(value.substring(labelEnd, at))
-        }
-        return output.append(value.substring(labelEnd)).toString()
-    }
-    private fun decodeLabel(label: String): String? {
-        if (!label.startsWith("xn--")) return label
-        val value = label.substring(4)
-        val separator = value.lastIndexOf('-')
-        val output = if (separator >= 0) value.substring(0, separator).toMutableList() else mutableListOf()
-        var position = minOf(separator + 1, value.length)
-        var codepoint = 128
-        var bias = 72
-        var index = 0
-        while (position < value.length) {
-            val oldIndex = index
-            var weight = 1
-            var k = 36
-            var complete = false
-            while (position < value.length) {
-                val digit = when (val c = value[position++]) { in 'a'..'z' -> c - 'a'; in 'A'..'Z' -> c - 'A'; in '0'..'9' -> c.code - 22; else -> return null }
-                index += digit * weight
-                val threshold = if (k <= bias) 1 else if (k >= bias + 26) 26 else k - bias
-                if (digit < threshold) { complete = true; break }
-                weight *= 36 - threshold
-                k += 36
-            }
-            if (!complete) return null
-            var delta = (index - oldIndex) / if (oldIndex == 0) 700 else 2
-            delta += delta / (output.size + 1)
-            var adjustment = 0
-            while (delta > 455) { delta /= 35; adjustment += 36 }
-            bias = adjustment + delta * 36 / (delta + 38)
-            codepoint += index / (output.size + 1)
-            index %= output.size + 1
-            output.add(index, codepoint.toChar())
-            index++
-        }
-        return output.joinToString("")
-    }
+
     private fun marker(value: String) = value.indexOf("%s").takeIf { it >= 0 } ?: value.indexOf("%S").takeIf { it >= 0 } ?: value.indexOf("%@")
     private fun parameter(url: String, key: String, from: Int = 0): String? {
         if (url.isEmpty() || key.isEmpty() || key.length + from >= url.length) return null

@@ -1,155 +1,127 @@
 package dev.ujhhgtg.via
 
-import android.annotation.SuppressLint
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.Bundle
-import android.os.SystemClock
 import android.view.KeyEvent
-import android.view.WindowManager
-import android.widget.FrameLayout
-import androidx.fragment.app.Fragment
-import dev.ujhhgtg.via.common.SoftInputAssistObserver
-import dev.ujhhgtg.via.common.WindowInsetsHelper
-import dev.ujhhgtg.via.data.BrowserPreferences
+import androidx.activity.compose.setContent
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
 import dev.ujhhgtg.via.engine.Engines
-import dev.ujhhgtg.via.home.HomeCustomizationFragment
-import dev.ujhhgtg.via.settings.SettingsFragment
-import dev.ujhhgtg.via.tools.PdfViewerFragment
 import dev.ujhhgtg.via.ui.ViaActivity
-import dev.ujhhgtg.via.ui.WelcomeFragment
-import java.util.WeakHashMap
+import dev.ujhhgtg.via.ui.ViaUiHost
+import dev.ujhhgtg.via.ui.components.ViaDialogHostState
+import dev.ujhhgtg.via.ui.components.ViaToastState
+import dev.ujhhgtg.via.ui.components.enableViaEdgeToEdge
+import dev.ujhhgtg.via.ui.navigation.Navigator
+import dev.ujhhgtg.via.ui.navigation.ViaNavigation
+import dev.ujhhgtg.via.ui.navigation.ViaRoute
+import dev.ujhhgtg.via.ui.screens.CODE_MISSING_WEBVIEW
+import dev.ujhhgtg.via.ui.screens.browser.BrowserController
+import dev.ujhhgtg.via.ui.theme.ViaThemeState
+import top.yukonga.miuix.kmp.nav.core.rememberNavBackStack
 
-/** Original mark.via.Shell and g6.i: the activity owns the fragment container. */
-open class Shell : ViaActivity() {
-    private val lastNavigation = WeakHashMap<Fragment, Long>()
-    private lateinit var softInputAssist: SoftInputAssistObserver
+open class Shell : ViaActivity(), ViaUiHost {
+    override val dialogHost = ViaDialogHostState()
+    override val toastHost = ViaToastState()
+    private lateinit var themeState: ViaThemeState
+    private var browser by mutableStateOf<BrowserController?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        // Enable edge-to-edge for both normal browser and Custom Tabs so BrowserInsetsPolicy
-        // manages system-bar and cutout insets uniformly across API 29-37.
-        WindowInsetsHelper.enableEdgeToEdge(this)
         super.onCreate(savedInstanceState)
-        window.attributes = window.attributes.apply {
-            layoutInDisplayCutoutMode =
-                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-
-            if (Engines.backend.id == "gecko") {
-                @Suppress("DEPRECATION")
-                val targetDisplay = windowManager.defaultDisplay
-                val currentMode = targetDisplay.mode
-
+        enableViaEdgeToEdge(displayedNight)
+        if (Engines.backend.id == "gecko") {
+            @Suppress("DEPRECATION")
+            val display = windowManager.defaultDisplay
+            val current = display.mode
+            window.attributes = window.attributes.apply {
                 preferredDisplayModeId = 0
-                preferredRefreshRate = targetDisplay.supportedModes
-                    .filter {
-                        it.physicalWidth == currentMode.physicalWidth &&
-                                it.physicalHeight == currentMode.physicalHeight
-                    }
-                    .maxOfOrNull { it.refreshRate }
-                    ?: currentMode.refreshRate
+                preferredRefreshRate = display.supportedModes.filter {
+                    it.physicalWidth == current.physicalWidth && it.physicalHeight == current.physicalHeight
+                }.maxOfOrNull { it.refreshRate } ?: current.refreshRate
             }
         }
-        setContentView(FrameLayout(this).apply {
-            id = R.id.fragment_container
-            layoutParams = FrameLayout.LayoutParams(-1, -1)
-        })
-        if (savedInstanceState == null) {
-            // mark.via.CustomTab.V launches the browser directly and never
-            // inserts the normal first-run agreement fragment.
-            if (!intent.getBooleanExtra("CUSTOM_TAB", false) && BrowserPreferences(this).agreementLevel < 1) {
-                supportFragmentManager.beginTransaction().setReorderingAllowed(true)
-                    .replace(R.id.fragment_container, WelcomeFragment(), WelcomeFragment::class.java.name).commit()
-            } else showBrowser()
-        }
-        softInputAssist = SoftInputAssistObserver(this).apply {
-            onKeyboardHiddenChanged = { hidden -> browserFragment()?.onKeyboardHiddenChanged(hidden) }
-        }
-        lifecycle.addObserver(softInputAssist)
-        window.decorView.post { WindowInsetsHelper.readRoundedCorners(androidx.core.view.ViewCompat.getRootWindowInsets(window.decorView)) }
-    }
-
-    fun showBrowser() {
-        // Shell.g0 / CustomTab.V: without a loaded WebView provider the browser is replaced by ra.h.
-        if (dev.ujhhgtg.via.ui.WebViewMissingFragment.webViewMissing()) {
-            supportFragmentManager.beginTransaction().setReorderingAllowed(true)
-                .replace(R.id.fragment_container, dev.ujhhgtg.via.ui.WebViewMissingFragment.newInstance(
-                    dev.ujhhgtg.via.ui.WebViewMissingFragment.CODE_MISSING_WEBVIEW)).commit()
-            return
-        }
-        supportFragmentManager.beginTransaction().setReorderingAllowed(true)
-            .replace(R.id.fragment_container, BrowserFragment(), BrowserFragment::class.java.name).commit()
-    }
-
-    fun navigate(fragment: Fragment) {
-        val manager = supportFragmentManager
-        val current = manager.fragments.lastOrNull { it.isVisible } ?: return
-        val now = SystemClock.elapsedRealtime()
-        val previous = lastNavigation[current]
-        if (previous != null && now - previous <= 300) return
-        lastNavigation[current] = now
-        manager.beginTransaction().setReorderingAllowed(true)
-            .setCustomAnimations(R.anim.fragment_enter, R.anim.fragment_exit, R.anim.fragment_pop_enter, R.anim.fragment_pop_exit)
-            .add(R.id.fragment_container, fragment, fragment.javaClass.name)
-            .hide(current).addToBackStack(null).commit()
-    }
-
-    fun openSettings(action: String? = null) = navigate(SettingsFragment.newInstance(action))
-
-    fun openPage(action: String) {
-        when (action.substringBefore(':')) {
-            "homepage_customization" -> navigate(dev.ujhhgtg.via.home.HomeCustomizationFragment())
-            "site_conf" -> navigate(dev.ujhhgtg.via.sites.GlobalSiteSettingsFragment())
-            "user_syns" -> navigate(dev.ujhhgtg.via.sync.SyncSettingsFragment())
-            else -> openSettings(action)
-        }
-    }
-
-    fun openRecordFromRecords(url: String, background: Boolean) = browserFragment()?.openRecordFromRecords(url, background)
-    fun openRecordFromRecords(url: String, mode: Int) = browserFragment()?.openRecordFromRecords(url, mode)
-    fun openClosedTabFromRecords(id: String, mode: Int) = browserFragment()?.openClosedTabFromRecords(id, mode)
-    fun copyRecordFromRecords(url: String) = browserFragment()?.copyRecordFromRecords(url)
-
-    /** bb.v -> pc: recently closed tabs remains inside the records flow. */
-    fun openTabsFromRecords() = browserFragment()?.openClosedTabsFromRecords()
-    fun browserReloadPreferences() = browserFragment()?.reloadBrowserPreferences()
-
-    /** Shell.onConfigurationChanged dispatches o8.b: browser rebinding, settings view rebuilding. */
-    override fun onNightThemeChanged(night: Boolean) {
-        // Publish the live browser background before a settings page takes its new snapshot.
-        browserFragment()?.onNightThemeChanged(night)
-        super.onNightThemeChanged(night)
-        val manager = supportFragmentManager
-        if (manager.isStateSaved) return
-        manager.fragments.filter { it.view != null && !it.isDetached }.forEach { fragment ->
-            when (fragment) {
-                is HomeCustomizationFragment -> fragment.refreshForTheme()
-                is PdfViewerFragment -> {
-                    manager.beginTransaction().detach(fragment).commit()
-                    manager.beginTransaction().attach(fragment).commit()
+        themeState = ViaThemeState(this, displayedNight)
+        val customTab = intent.getBooleanExtra("CUSTOM_TAB", false)
+        val initial = if (Engines.backend.isAvailable()) ViaRoute.Browser
+            else ViaRoute.WebViewMissing(CODE_MISSING_WEBVIEW)
+        setContent {
+            val stack = rememberNavBackStack<ViaRoute>(initial)
+            val navigator = remember(stack) { Navigator(stack) }
+            val root = stack.firstOrNull()
+            LaunchedEffect(root) {
+                if (root == ViaRoute.Browser && browser == null) {
+                    val controller = BrowserController(this@Shell, customTab)
+                    controller.bindNavigation(
+                        navigator,
+                        isBrowserTop = { navigator.current() == ViaRoute.Browser },
+                        onNightToggled = { themeState.isDark = it },
+                        onThemeRefresh = { themeState.refresh(forcedDark = controller.night()) },
+                    )
+                    controller.initialize(savedInstanceState)
+                    browser = controller
+                    if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) controller.onResume()
                 }
             }
+            ViaNavigation(navigator, browser, dialogHost, toastHost, themeState)
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        browser?.onResume()
+    }
+
+    override fun onPause() {
+        browser?.onPause()
+        super.onPause()
+    }
+
+    override fun onStop() {
+        browser?.onStop()
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        browser?.onDestroy()
+        toastHost.dismiss(invokeCancel = true)
+        super.onDestroy()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        browser?.onSaveInstanceState(outState)
+        super.onSaveInstanceState(outState)
+    }
+
+    override fun onNightThemeChanged(night: Boolean) {
+        themeState.isDark = night
+        browser?.onNightThemeChanged(night)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        browser?.onConfigurationChanged(newConfig)
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        browser?.onPictureInPictureModeChanged(isInPictureInPictureMode)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        browserFragment()?.onNewIntent(intent)
+        browser?.onNewIntent(intent) ?: setIntent(intent)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        browserFragment()?.onWindowFocusChanged(hasFocus)
+        browser?.onWindowFocusChanged(hasFocus)
     }
 
-    @SuppressLint("RestrictedApi")
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        val browser = browserFragment()
-        return event.action == KeyEvent.ACTION_DOWN && browser?.isVisible == true && browser.onKeyDown(
-            event) || super.dispatchKeyEvent(event)
-    }
-
-    fun setSoftInputResizeEnabled(enabled: Boolean) {
-        if (::softInputAssist.isInitialized) softInputAssist.resizeEnabled = enabled
-    }
-
-    private fun browserFragment() = supportFragmentManager.findFragmentByTag(BrowserFragment::class.java.name) as? BrowserFragment
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean =
+        browser?.onKeyDown(event) == true || super.onKeyDown(keyCode, event)
 }

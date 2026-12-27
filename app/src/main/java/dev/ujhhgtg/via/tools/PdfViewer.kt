@@ -1,6 +1,5 @@
 package dev.ujhhgtg.via.tools
 
-import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -17,7 +16,12 @@ import android.util.LruCache
 import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
-import android.view.View
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.unit.IntSize
 import android.view.ViewConfiguration
 import android.widget.OverScroller
 import androidx.core.graphics.createBitmap
@@ -31,8 +35,13 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-/** PdfRenderer view recovered from the original PdfViewer; PDF operations share one worker. */
-class PdfViewer(context: Context) : View(context) {
+/** Gesture and rendering state for the PDF canvas. PdfRenderer operations share one worker. */
+internal class PdfViewer(private val context: Context) {
+    private var width = 0
+    private var height = 0
+    private var frameVersion by mutableIntStateOf(0)
+    var flinging by mutableStateOf(false)
+        private set
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
     private val cache = object : LruCache<String, Bitmap>(max(8192, (Runtime.getRuntime().maxMemory() / 1024 / 8).toInt())) {
         override fun sizeOf(key: String, value: Bitmap) = max(1, value.byteCount / 1024)
@@ -61,7 +70,11 @@ class PdfViewer(context: Context) : View(context) {
     private var fastScrolling = false
 
     private val gestures = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
-        override fun onDown(event: MotionEvent): Boolean { scroller.abortAnimation(); return true }
+        override fun onDown(event: MotionEvent): Boolean {
+            scroller.abortAnimation()
+            flinging = false
+            return true
+        }
         override fun onScroll(first: MotionEvent?, current: MotionEvent, dx: Float, dy: Float): Boolean {
             if (!scaling.isInProgress) move(offsetX - dx, offsetY - dy)
             return true
@@ -71,9 +84,9 @@ class PdfViewer(context: Context) : View(context) {
             val velocity = ViewConfiguration.get(context).scaledMinimumFlingVelocity
             if (abs(vx) < velocity && abs(vy) < velocity) return false
             scroller.fling(offsetX.roundToInt(), offsetY.roundToInt(), vx.roundToInt(), vy.roundToInt(), minX().roundToInt(), 0, minY().roundToInt(), 0)
-            postInvalidateOnAnimation(); return true
+            flinging = true
+            return true
         }
-        override fun onSingleTapConfirmed(event: MotionEvent): Boolean = performClick()
     })
     private val scaling = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
         override fun onScale(detector: ScaleGestureDetector): Boolean {
@@ -88,8 +101,6 @@ class PdfViewer(context: Context) : View(context) {
         }
     })
 
-    init { isFocusable = true; isVerticalScrollBarEnabled = true; setBackgroundColor(0xff666666.toInt()) }
-    fun setOnPageChangedListener(listener: ((Int, Int) -> Unit)?) { onPageChanged = listener }
     fun open(uri: Uri) {
         source = uri.toString(); fileStamp = if (uri.scheme == "file") File(uri.path.orEmpty()).lastModified() else 0
         closed = false; pages = emptyList(); sizes = emptyList(); pending.clear(); cache.evictAll(); zoom = 1f; offsetX = 0f; offsetY = 0f; currentPage = -1
@@ -115,7 +126,12 @@ class PdfViewer(context: Context) : View(context) {
         worker.shutdown()
     }
 
-    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) { super.onSizeChanged(w, h, oldw, oldh); layoutPages() }
+    fun resize(size: IntSize) {
+        width = size.width
+        height = size.height
+        layoutPages()
+    }
+
     private fun layoutPages() {
         if (width <= 0 || sizes.isEmpty()) return
         val oldHeight = pages.lastOrNull()?.let { it.top + it.height } ?: 0f
@@ -125,9 +141,9 @@ class PdfViewer(context: Context) : View(context) {
         currentPage = -1; move(offsetX, offsetY)
     }
 
-    @SuppressLint("DrawAllocation")
-    override fun onDraw(canvas: Canvas) {
-        super.onDraw(canvas)
+    fun draw(canvas: Canvas) {
+        // Subscribe only the draw pass to the worker's cache updates and gesture offsets.
+        frameVersion
         if (pages.isEmpty()) return
         canvas.withTranslation(offsetX, offsetY) {
             scale(zoom, zoom)
@@ -164,7 +180,7 @@ class PdfViewer(context: Context) : View(context) {
                     }
                 }
             }.getOrNull()
-            main.post { pending.remove(key); if (!closed && bitmap != null) { cache.put(key, bitmap); invalidate() } }
+            main.post { pending.remove(key); if (!closed && bitmap != null) { cache.put(key, bitmap); frameVersion++ } }
         }
     }
     private fun baseKey(page: PdfPage): String = hash("${source}_${fileStamp}_${page.index}_${page.width.roundToInt()}_${page.height.roundToInt()}")
@@ -184,12 +200,11 @@ class PdfViewer(context: Context) : View(context) {
     private fun move(x: Float, y: Float) {
         offsetX = if (zoom < 1f) width * (1 - zoom) / 2 else x.coerceIn(minX(), 0f)
         offsetY = y.coerceIn(minY(), 0f)
-        updatePage(); requestPages(); awakenScrollBars(); invalidate()
+        updatePage(); requestPages(); frameVersion++
     }
-    private fun dp(value: Float) = value * resources.displayMetrics.density
+    private fun dp(value: Float) = value * context.resources.displayMetrics.density
 
-    @SuppressLint("ClickableViewAccessibility")
-    override fun onTouchEvent(event: MotionEvent): Boolean {
+    fun onTouchEvent(event: MotionEvent): Boolean {
         onInteraction?.invoke(event.actionMasked != MotionEvent.ACTION_UP && event.actionMasked != MotionEvent.ACTION_CANCEL)
         if (event.actionMasked == MotionEvent.ACTION_DOWN) fastScrolling = pages.isNotEmpty() && event.x > width - dp(24f)
         if (fastScrolling) {
@@ -202,11 +217,23 @@ class PdfViewer(context: Context) : View(context) {
         if (event.actionMasked == MotionEvent.ACTION_UP) requestPages()
         return true
     }
-    override fun performClick(): Boolean { super.performClick(); return true }
-    override fun computeScroll() { if (scroller.computeScrollOffset()) { move(scroller.currX.toFloat(), scroller.currY.toFloat()); postInvalidateOnAnimation() } }
-    override fun scrollTo(x: Int, y: Int) = move(-x.toFloat(), -y.toFloat())
-    override fun scrollBy(x: Int, y: Int) = move(offsetX - x, offsetY - y)
-    override fun computeVerticalScrollOffset(): Int = (-offsetY).roundToInt()
-    override fun computeVerticalScrollRange(): Int = ((pages.lastOrNull()?.let { it.top + it.height } ?: 0f) * zoom).roundToInt()
-    override fun computeVerticalScrollExtent(): Int = height
+    suspend fun animateScroll() {
+        while (flinging && !closed) {
+            withFrameNanos {
+                if (scroller.computeScrollOffset()) {
+                    move(scroller.currX.toFloat(), scroller.currY.toFloat())
+                } else {
+                    flinging = false
+                }
+            }
+        }
+    }
+
+    fun drawScrollbar(canvas: Canvas, alpha: Float) {
+        if (alpha <= 0f || minY() >= 0f) return
+        val thumb = (height.toFloat() * height / (height - minY())).coerceAtLeast(dp(12f))
+        val top = (height - thumb) * offsetY / minY()
+        paint.color = Color.argb(0.5f * alpha, 0f, 0f, 0f)
+        canvas.drawRoundRect(width - dp(3f), top, width.toFloat(), top + thumb, dp(1.5f), dp(1.5f), paint)
+    }
 }

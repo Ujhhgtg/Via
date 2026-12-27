@@ -6,6 +6,7 @@ import dev.ujhhgtg.via.data.BrowserDatabase
 import dev.ujhhgtg.via.data.BrowserPreferences
 import dev.ujhhgtg.via.data.SiteConfiguration
 import dev.ujhhgtg.via.data.SiteConfigurationRepository
+import dev.ujhhgtg.via.data.settings.WebFlags
 import dev.ujhhgtg.via.common.GeneratedDocumentState
 import java.util.Locale
 
@@ -16,20 +17,19 @@ class TextZoomRepository(context: Context) {
     init { GeneratedDocumentState.initialize(preferences) }
 
     var global: Int
-        get() {
-            val stored = preferences.textSize
-            return if (stored > 5) stored else legacySize(stored).also { preferences.textSize = it }
-        }
+        get() = preferences.textSize
         set(value) {
             if (value > 0) {
-                preferences.textSize = if (value <= 5) legacySize(value) else value
+                preferences.textSize = value
                 GeneratedDocumentState.mark(GeneratedDocumentState.PAGE_SETTINGS) // jb.l5.s
             }
         }
 
     var forceZoom: Boolean
-        get() = preferences.webFlags and 524288 != 0
-        set(value) { preferences.webFlags = if (value) preferences.webFlags or 524288 else preferences.webFlags and 524288.inv() }
+        get() = preferences.webFlags and WebFlags.FORCE_ZOOM != 0L
+        set(value) {
+            preferences.webFlags = if (value) preferences.webFlags or WebFlags.FORCE_ZOOM else preferences.webFlags and WebFlags.FORCE_ZOOM.inv()
+        }
 
     fun exceptions(): Map<String, Int> = sites.all().mapNotNull { stored ->
         sites.get(stored.domain)?.takeIf { it.isEnabled && it.textZoomOverride > 0 }?.let { stored.domain to it.textZoomOverride }
@@ -68,7 +68,6 @@ class TextZoomRepository(context: Context) {
 
     companion object {
         private fun normalize(value: String) = value.trim().lowercase(Locale.ROOT)
-        private fun legacySize(value: Int) = intArrayOf(130, 115, 100, 85, 70)[(if (value in 1..5) value else 3) - 1]
 
         /** k8.p: compare labels from the domain suffix, retaining the original case order. */
         internal val domainOrder = Comparator<String> { first, second ->

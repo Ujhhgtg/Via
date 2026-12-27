@@ -3,6 +3,7 @@ package dev.ujhhgtg.via.browser
 import android.content.Context
 import android.webkit.URLUtil
 import dev.ujhhgtg.via.R
+import dev.ujhhgtg.via.data.settings.UrlBoxMode
 import dev.ujhhgtg.via.search.UrlInputText
 import java.net.URLDecoder
 
@@ -16,7 +17,7 @@ internal object AddressTitleFormatter {
         context: Context,
         title: String?,
         url: String?,
-        urlBoxMode: Int,
+        urlBoxMode: UrlBoxMode,
         tabBarEnabled: Boolean,
         documentUrl: String? = url,
     ): String {
@@ -27,12 +28,12 @@ internal object AddressTitleFormatter {
         }
         if (internalDocument) return displayedTitle.orEmpty()
 
-        val mode = if (tabBarEnabled && urlBoxMode == 0) 2 else urlBoxMode
-        if (mode != 0) {
+        val mode = if (tabBarEnabled && urlBoxMode == UrlBoxMode.TITLE) UrlBoxMode.DOMAIN else urlBoxMode
+        if (mode != UrlBoxMode.TITLE) {
             // F leaves the existing title untouched if its URL is absent.
             if (unwrapped.isNullOrEmpty()) return displayedTitle.orEmpty()
             val display = displayUrl(unwrapped).orEmpty()
-            if (mode == 2) return domain(display).ifEmpty { display }
+            if (mode == UrlBoxMode.DOMAIN) return domain(display).ifEmpty { display }
             if (!URLUtil.isNetworkUrl(display)) return display
             val withoutScheme = display.substring(display.indexOf("://") + 3)
             val slash = withoutScheme.indexOf('/')

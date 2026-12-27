@@ -3,16 +3,22 @@ package dev.ujhhgtg.via.ui
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.LayerDrawable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
 import androidx.core.graphics.drawable.toDrawable
 
 /** c8.b: raw image, native window filter, then the current page's covering color. */
 class WindowBackgroundDrawable : LayerDrawable(arrayOf(0.toDrawable(), 0.toDrawable(), 0.toDrawable())) {
     init { setId(0, 1) }
+    var imageVersion by mutableIntStateOf(0)
+        private set
     val hasImage: Boolean get() = getDrawable(0) !is ColorDrawable
 
     fun setImage(image: Drawable?) {
         if (image == null && getDrawable(0) is ColorDrawable) (getDrawable(0) as ColorDrawable).color = 0
         else setDrawableByLayerId(1, image ?: 0.toDrawable())
+        imageVersion++
         invalidateDrawable(getDrawable(0))
     }
 

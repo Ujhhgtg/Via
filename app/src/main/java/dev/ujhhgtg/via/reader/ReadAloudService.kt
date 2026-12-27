@@ -77,7 +77,7 @@ class ReadAloudService : Service() {
             .setContentTitle(task?.title ?: getString(R.string.untitled))
             .setContentText(task?.url?.let(::displayHost).orEmpty())
             .setOngoing(playing)
-            .addAction(if (playing) R.drawable.reader_notification_pause else R.drawable.reader_notification_play,
+            .addAction(if (playing) R.drawable.notification_pause else R.drawable.notification_play,
                 getString(if (playing) R.string.download_action_pause else R.string.download_action_resume), action)
         builder.setCategory(if (playing) Notification.CATEGORY_PROGRESS else Notification.CATEGORY_STATUS)
         launch?.let { builder.setContentIntent(PendingIntent.getActivity(this, 0, it, flags)) }

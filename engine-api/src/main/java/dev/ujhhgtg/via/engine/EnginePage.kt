@@ -28,6 +28,11 @@ interface EnginePage {
     val javaScriptEnabled: Boolean
     /** The backend executes [PageEvents.documentScripts] at document phases itself. */
     val preloadsDocumentScripts: Boolean get() = false
+    /** True when the engine supports compositor-level dynamic toolbar clipping without resizing the view. */
+    val supportsCompositorToolbarClipping: Boolean get() = false
+
+    fun setDynamicToolbarMaxHeight(maxHeight: Int) = Unit
+    fun setVerticalClipping(clippingHeight: Int) = Unit
 
     /** Page-independent settings; applied at creation and again when preferences change. */
     fun configure(config: EngineConfig)

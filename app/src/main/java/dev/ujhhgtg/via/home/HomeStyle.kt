@@ -52,11 +52,12 @@ object HomeStyle {
         return buildString {
             append("""
                 * { padding:0; margin:0; box-sizing:border-box; user-drag:none; -webkit-user-drag:none; }
-                html { height:100%; -webkit-focus-ring-color:transparent; -webkit-tap-highlight-color:${active.tap}; font-family:ui-sans-serif,-apple-system,system-ui,Segoe UI,Helvetica,Apple Color Emoji,Arial,sans-serif,Segoe UI Emoji,Segoe UI Symbol; }
+                html { height:100%; overscroll-behavior-y:none; -webkit-focus-ring-color:transparent; -webkit-tap-highlight-color:${active.tap}; -webkit-user-select:none; user-select:none; font-family:ui-sans-serif,-apple-system,system-ui,Segoe UI,Helvetica,Apple Color Emoji,Arial,sans-serif,Segoe UI Emoji,Segoe UI Symbol; }
                 body { min-height:100%; max-width:100%; width:600px; margin:auto; text-align:center; }
                 #gesture-indicator { height:100%; width:100%; max-width:600px; position:absolute; top:0; bottom:0; z-index:0; overflow:hidden; word-break:break-all; }
                 #content { position:absolute; max-width:600px; width:100%; }
-                .logo { color:${active.text}; font-size:${c.logoFontSize}px; ${if (c.logoBold) "font-weight:bold;" else ""} ${if (c.logoItalic) "font-style:italic;" else ""} white-space:normal; word-wrap:break-word; overflow:auto; text-decoration:none; }
+                .logo { position:relative; display:inline-block; max-width:100%; vertical-align:middle; -webkit-tap-highlight-color:transparent; color:${active.text}; font-size:${c.logoFontSize}px; ${if (c.logoBold) "font-weight:bold;" else ""} ${if (c.logoItalic) "font-style:italic;" else ""} white-space:normal; word-wrap:break-word; overflow:auto; text-decoration:none; }
+                .logo:active::after { content:''; position:absolute; top:0; right:0; bottom:0; left:0; border-radius:12px; background:currentColor; opacity:0.12; pointer-events:none; }
                 img.smaller { ${if (c.logoWidth != 0) "width:${c.logoWidth}px;" else ""} ${if (c.logoHeight != 0) "height:${c.logoHeight}px;" else ""} border-radius:${c.logoRadius}px; object-fit:cover; }
                 span { display:block; overflow:hidden; padding-left:5px; vertical-align:middle; }
                 .search_part { display:table; vertical-align:middle; width:90%; max-width:600px; margin:0 auto 20px; padding:0; }
@@ -88,10 +89,15 @@ object HomeStyle {
             if (c.dark) append("img.smaller,.overlay,.title{-webkit-filter:brightness(75%);filter:brightness(75%);}")
             val itemWidth = c.favoriteWidth + 18
             for (columns in 1..540 / itemWidth) append("@media only screen and (min-width:${(columns + if (c.searchEnabled) 1 else 0) * itemWidth}px){#box_container{width:${columns * itemWidth}px}}")
+            append("@supports (display: grid){")
+            append("#bookmark_part{width:90%;padding:0 12px;}")
+            append("#box_container{display:grid;grid-template-columns:repeat(auto-fill,${c.favoriteWidth}px);justify-content:space-between;column-gap:18px;width:auto;}")
+            append(".box{margin:4px 0;}")
+            append("}")
             if (c.searchEnabled) {
-                append("#content{top:25%;transition:.14s;}")
+                append("#content{top:25%;transition:0.14s;}")
                 listOf(250 to 62, 350 to 87, 450 to 135, 650 to 195, 850 to 255).forEach { (height, top) -> append("@media only screen and (min-height:${height}px){#content{top:${top}px}}") }
-            } else append("#content{top:18px}.search_part{display:none}")
+            } else append("#content{top:18px;transition:opacity .14s;}.search_part{display:none}")
             if (c.rtl) append("html{direction:rtl}#box_container{text-align:right}#search_submit{float:left}")
             append(".sort-ghost{opacity:.3}")
             append("@media(prefers-color-scheme:${if (c.dark) "light" else "dark"}){")

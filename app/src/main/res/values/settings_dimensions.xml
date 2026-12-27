@@ -1,7 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <dimen name="settings_toolbar_title_size">16sp</dimen>
-    <dimen name="settings_row_title_size">14sp</dimen>
-    <dimen name="settings_row_summary_size">12sp</dimen>
-    <dimen name="settings_empty_state_size">22sp</dimen>
-</resources>

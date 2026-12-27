@@ -109,7 +109,7 @@ internal object WebViewRequests {
     fun media(request: PermissionRequest): MediaPermissionRequest = Media(request)
 
     fun fileChooser(callback: ValueCallback<Array<Uri>>, params: WebChromeClient.FileChooserParams) =
-        object : FileChooserRequest(params.acceptTypes?.toList().orEmpty(), params.title?.toString()) {
+        object : FileChooserRequest(params.acceptTypes?.toList().orEmpty(), params.title?.toString(), params.isCaptureEnabled) {
             private var done = false
             override fun createIntent(): Intent = params.createIntent()
             override fun complete(resultCode: Int, data: Intent?) = complete(WebChromeClient.FileChooserParams.parseResult(resultCode, data))

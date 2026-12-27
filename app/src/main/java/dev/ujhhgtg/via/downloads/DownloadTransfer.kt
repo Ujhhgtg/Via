@@ -158,56 +158,65 @@ internal class DownloadTransfer(
             } else listOf(DownloadChunk(taskId = record.id, start = 0, length = 0))
             repository.createChunks(ranges)
         }
-        try {
-            DownloadOutput.open(context, record).use { sink ->
-                val expected = if (record.flags and 1 != 0) record.totalSize else 0
-                if (sink.length() != expected) {
-                    if (sink.length() <= 0) repository.resetChunks(record.id)
-                    sink.resize(expected); sink.sync()
+        val sharedSink = try {
+            DownloadOutput.open(context, record).also { sink ->
+                val expected = if (record.flags and 1 != 0) record.totalSize else 0L
+                val existing = sink.length()
+                if (existing != expected) {
+                    if (existing <= 0L) repository.resetChunks(record.id)
+                    if (expected == 0L || existing == 0L) {
+                        sink.resize(expected)
+                    }
                 }
             }
         } catch (failure: Exception) { return DownloadFailure(12, failure) }
         control.hasChunkWorkers = true
-        val remaining = chunks.toMutableList()
-        var attempts = remaining.size * 2
-        var connections = remaining.size
-        var failure: DownloadFailure? = null
-        progressTime = SystemClock.elapsedRealtime(); progressBytes = record.downloadedSize
-        while (remaining.isNotEmpty() && attempts > 0) {
-            checkStopped()
-            val waiting = remaining.drop(connections).toMutableList()
-            val tasks = remaining.take(connections)
-            remaining.clear()
-            var terminal = false
-            failure = null
-            coroutineScope {
-                val workers = tasks.map { chunk ->
-                    async(Dispatchers.IO) {
-                        // The original treated an unexpected worker exception like a finished chunk.
-                        try { transferChunk(chunk) } catch (error: CancellationException) { throw error } catch (_: Exception) { null }
+        try {
+            val remaining = chunks.toMutableList()
+            var attempts = remaining.size * 2
+            var connections = remaining.size
+            var failure: DownloadFailure? = null
+            progressTime = SystemClock.elapsedRealtime(); progressBytes = record.downloadedSize
+            while (remaining.isNotEmpty() && attempts > 0) {
+                checkStopped()
+                val waiting = remaining.drop(connections).toMutableList()
+                val tasks = remaining.take(connections)
+                remaining.clear()
+                var terminal = false
+                failure = null
+                coroutineScope {
+                    val workers = tasks.map { chunk ->
+                        async(Dispatchers.IO) {
+                            try { transferChunk(chunk, sharedSink) } catch (error: CancellationException) { throw error } catch (e: Exception) { DownloadFailure(12, e) }
+                        }
+                    }
+                    workers.forEachIndexed { index, worker ->
+                        if (terminal) { worker.cancel(); return@forEachIndexed }
+                        val result = worker.await()
+                        if (result != null) {
+                            attempts--; connections = maxOf(1, connections - 1); failure = result
+                            if (result.code in setOf(503, 500, 20, 31)) remaining += tasks[index] else terminal = true
+                        }
                     }
                 }
-                workers.forEachIndexed { index, worker ->
-                    if (terminal) { worker.cancel(); return@forEachIndexed }
-                    val result = worker.await()
-                    if (result != null) {
-                        attempts--; connections = maxOf(1, connections - 1); failure = result
-                        if (result.code in setOf(503, 500, 20, 31)) remaining += tasks[index] else terminal = true
-                    }
+                if (terminal) return failure
+                remaining += waiting
+                if (remaining.isNotEmpty() && attempts > 0) {
+                    delay(300.milliseconds)
+                    if (failure == null) failure = DownloadFailure(30)
                 }
             }
-            if (terminal) return failure
-            remaining += waiting
-            if (remaining.isNotEmpty() && attempts > 0) {
-                delay(300.milliseconds)
-                if (failure == null) failure = DownloadFailure(30)
+            if (remaining.isEmpty()) {
+                try { sharedSink.sync() } catch (e: IOException) { return DownloadFailure(12, e) }
             }
+            // Successful retry consumes every chunk; the previous error must not survive the finished round.
+            return if (remaining.isEmpty()) null else failure
+        } finally {
+            try { sharedSink.close() } catch (_: IOException) { }
         }
-        // Successful retry consumes every chunk; the previous error must not survive the finished round.
-        return if (remaining.isEmpty()) null else failure
     }
 
-    private suspend fun transferChunk(chunk: DownloadChunk): DownloadFailure? {
+    private suspend fun transferChunk(chunk: DownloadChunk, output: DownloadOutput): DownloadFailure? {
         if (chunk.length > 0 && chunk.downloaded == chunk.length) return null
         if (record.flags and 1 == 0) chunk.downloaded = 0
         val resumed = chunk.downloaded > 0
@@ -228,54 +237,43 @@ internal class DownloadTransfer(
             }) { http ->
                 if (http.status.value != 200 && http.status.value != 206) throw DownloadFailure.http(http)
                 if (http.status.value == 200 && resumed) throw DownloadFailure(24)
-                readChunk(http, chunk)
+                readChunk(http, chunk, output)
             }
             null
         } catch (failure: DownloadFailure) { failure }
     }
 
-    /** m5.d.j is verified against smali: stream acquisition, reading and output errors differ. */
-    private suspend fun readChunk(http: HttpResponse, chunk: DownloadChunk) {
+    /** Writes chunk bytes via positional pwrite on the single shared [DownloadOutput] fd. */
+    private suspend fun readChunk(http: HttpResponse, chunk: DownloadChunk, output: DownloadOutput) {
         checkStopped()
         val requiresLength = chunk.length <= 0 && !http.headers["Connection"].equals("close", true) && !http.headers["Transfer-Encoding"].equals("chunked", true)
         val length = http.headers["Content-Length"]?.toLongOrNull()
         if (length != null && chunk.length > 0 && length > chunk.length) throw DownloadFailure(24)
         if (requiresLength) { if (length == null || length <= 0 || chunk.start != 0L) throw DownloadFailure(24); chunk.length = length }
         val input = http.bodyAsChannel()
-        var sink: DownloadOutput? = null
-        try {
-            val output = try { DownloadOutput.open(context, record) }
-                catch (failure: IOException) { throw DownloadFailure(12, failure) }
-                catch (failure: IllegalArgumentException) { throw DownloadFailure(12, failure) }
-            sink = output
-            try { output.seek(chunk.begin) } catch (failure: IOException) { throw DownloadFailure(12, failure) }
-            val buffer = ByteArray(4096)
-            var last = SystemClock.elapsedRealtime()
-            var flushedBytes = chunk.downloaded
-            fun report(forced: Boolean) {
-                val now = SystemClock.elapsedRealtime()
-                if (forced || now - last > 1000) {
-                    try { if (chunk.downloaded != flushedBytes) output.sync() }
-                    catch (failure: IOException) { throw DownloadFailure(12, failure) }
-                    flushedBytes = chunk.downloaded; last = now
-                    publishProgress(chunk)
-                }
+        val buffer = ByteArray(32_768)
+        var last = SystemClock.elapsedRealtime()
+        fun report(forced: Boolean) {
+            val now = SystemClock.elapsedRealtime()
+            if (forced || now - last > 1000) {
+                last = now
+                publishProgress(chunk)
             }
-            while (true) {
-                checkStopped()
-                val count = try { input.readAvailable(buffer) } catch (failure: IOException) { throw DownloadFailure(20, failure) }
-                if (count == -1) break
-                try { output.write(buffer, 0, count) } catch (failure: IOException) { throw DownloadFailure(12, failure) }
-                chunk.downloaded += count
-                report(false)
-                if (chunk.length > 0 && chunk.downloaded >= chunk.length) break
-            }
-            // On pause/read failure the original closes the stream without a forced checkpoint.
-            report(true)
-            if (chunk.length > 0 && abs(chunk.downloaded - chunk.length) > 1) throw DownloadFailure(31)
-        } finally {
-            try { sink?.close() } catch (_: IOException) { }
         }
+        while (true) {
+            checkStopped()
+            val count = try { input.readAvailable(buffer) } catch (failure: IOException) { throw DownloadFailure(20, failure) }
+            if (count == -1) break
+            val toWrite = if (chunk.length > 0) minOf(count.toLong(), chunk.length - chunk.downloaded).toInt() else count
+            if (toWrite > 0) {
+                try { output.writeAt(chunk.begin, buffer, 0, toWrite) } catch (failure: IOException) { throw DownloadFailure(12, failure) }
+                chunk.downloaded += toWrite
+            }
+            report(false)
+            if (chunk.length > 0 && chunk.downloaded >= chunk.length) break
+        }
+        report(true)
+        if (chunk.length > 0 && abs(chunk.downloaded - chunk.length) > 1) throw DownloadFailure(31)
     }
 
     /** h5.a writes the notifying chunk only after the task-level one-second/completion gate. */
