@@ -33,7 +33,6 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -61,6 +60,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -84,6 +84,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -99,6 +100,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
@@ -126,6 +128,8 @@ import dev.ujhhgtg.via.ui.navigation.ViaRoute
 import dev.ujhhgtg.via.ui.theme.ViaDimensions
 import dev.ujhhgtg.via.ui.theme.ViaTheme
 import java.util.Locale
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -239,7 +243,21 @@ fun UrlInputScreen(
     var expandedTextWidthPx by remember { mutableIntStateOf(0) }
     var capturedExpandScrollX by remember { mutableFloatStateOf(0f) }
     var capturedCollapseScrollY by remember { mutableFloatStateOf(0f) }
+    var preExpandScrollX by remember { mutableIntStateOf(0) }
+    var preExpandSelection by remember { mutableStateOf(TextRange.Zero) }
+    var preExpandText by remember { mutableStateOf("") }
+    var collapseTargetScrollX by remember { mutableStateOf<Int?>(null) }
     var morphSourceText by remember { mutableStateOf<String?>(null) }
+    val stripNewlines = remember {
+        InputTransformation {
+            var i = length - 1
+            while (i >= 0) {
+                val ch = charAt(i)
+                if (ch == '\n' || ch == '\r') replace(i, i + 1, "")
+                i--
+            }
+        }
+    }
     val keyboard = LocalSoftwareKeyboardController.current
     val active = navigator.current() == route
     var showEngineChooser by remember { mutableStateOf(false) }
@@ -303,16 +321,49 @@ fun UrlInputScreen(
         onDispose { toast.imeAttachedBarPx = 0 }
     }
 
-    val settledCompact = !expanded && expandProgress <= 0.001f
-    val settledExpanded = expanded && expandProgress >= 0.999f
-    LaunchedEffect(settledCompact, settledExpanded) {
-        if (settledCompact) {
-            morphSourceText = null
-            capturedCollapseScrollY = 0f
-            if (editorScrollState.value != 0) editorScrollState.scrollTo(0)
+    val settledCompact = !expanded && expandProgress <= 0.0001f
+    val settledExpanded = expanded && expandProgress >= 0.9999f
+    LaunchedEffect(expanded, settledCompact, settledExpanded, collapseTargetScrollX) {
+        if (!expanded) {
+            val target = collapseTargetScrollX
+            if (target != null) {
+                // Wait for BasicTextField's SingleLine measure/layout pass (which updates maxValue
+                // and runs TextFieldCoreModifierNode.updateScrollState) while alpha=0 before
+                // restoring the compact scroll offset so non-collapsed selections don't jump to 0.
+                withFrameNanos { }
+                val clamped = target.coerceIn(0, compactScrollState.maxValue)
+                if (compactScrollState.value != clamped) {
+                    compactScrollState.scrollTo(clamped)
+                }
+                if (settledCompact) {
+                    // Wait one frame at expandProgress == 0f so BasicTextField is measured at its
+                    // exact final compactEditorWidthPx before clearing morphing and revealing it.
+                    withFrameNanos { }
+                    val settledClamped = target.coerceIn(0, compactScrollState.maxValue)
+                    if (compactScrollState.value != settledClamped) {
+                        compactScrollState.scrollTo(settledClamped)
+                    }
+                    if (editorScrollState.value != 0) editorScrollState.scrollTo(0)
+                    collapseTargetScrollX = null
+                    morphSourceText = null
+                    capturedCollapseScrollY = 0f
+                }
+            } else if (settledCompact) {
+                morphSourceText = null
+                capturedCollapseScrollY = 0f
+                if (editorScrollState.value != 0) editorScrollState.scrollTo(0)
+            }
         } else if (settledExpanded) {
             morphSourceText = null
             capturedExpandScrollX = 0f
+        }
+    }
+
+    LaunchedEffect(fieldState) {
+        snapshotFlow { fieldState.text.toString() }.collect {
+            if (collapseTargetScrollX != null && it != morphSourceText) {
+                collapseTargetScrollX = null
+            }
         }
     }
 
@@ -457,11 +508,12 @@ fun UrlInputScreen(
 
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val currentText = fieldState.text.toString()
+    val awaitingCollapseScrollRestore = !expanded && collapseTargetScrollX != null
     val morphing = morphSourceText != null &&
         morphSourceText == currentText &&
         currentText.isNotEmpty() &&
         expandedTextWidthPx > 0 &&
-        !(settledCompact || settledExpanded)
+        (!(settledCompact || settledExpanded) || awaitingCollapseScrollRestore)
 
     data class MorphLine(
         val layout: TextLayoutResult,
@@ -528,16 +580,66 @@ fun UrlInputScreen(
         }
     }
 
+    fun computeCompactScrollX(
+        text: String,
+        selection: TextRange,
+        preferredScrollX: Int,
+    ): Int {
+        if (text.isEmpty() || compactEditorWidthPx <= 0) return 0
+        val dir = if (isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
+        val singleLayout = textMeasurer.measure(
+            text = text,
+            style = morphMeasureStyle,
+            maxLines = 1,
+            softWrap = false,
+            layoutDirection = dir,
+        )
+        val textLayoutWidth = singleLayout.size.width
+        val maxScroll = (textLayoutWidth - compactEditorWidthPx).coerceAtLeast(0)
+        if (maxScroll == 0) return 0
+        val anchorOffset = selection.end.coerceIn(0, text.length)
+        val rawCursor = singleLayout.getCursorRect(anchorOffset)
+        val thickness = with(density) { 2.dp.roundToPx() }
+        val cursorStart = if (isRtl) textLayoutWidth - rawCursor.right else rawCursor.left
+        val cursorEnd = (cursorStart + thickness).coerceAtMost(textLayoutWidth.toFloat())
+        val base = preferredScrollX.coerceIn(0, maxScroll)
+        val visibleEnd = base + compactEditorWidthPx
+        val delta = when {
+            cursorEnd > visibleEnd -> cursorEnd - visibleEnd
+            cursorStart < base && cursorEnd - cursorStart > compactEditorWidthPx -> cursorEnd - visibleEnd
+            cursorStart < base -> cursorStart - base
+            else -> 0f
+        }
+        val adjusted = base + if (delta > 0f) ceil(delta).toInt() else floor(delta).toInt()
+        return adjusted.coerceIn(0, maxScroll)
+    }
+
     fun toggleExpanded() {
         val text = fieldState.text.toString()
         if (!expanded) {
             if (expandProgress <= 0.001f) {
                 capturedExpandScrollX = compactScrollState.value.toFloat()
+                preExpandScrollX = compactScrollState.value
+                preExpandSelection = fieldState.selection
+                preExpandText = text
+            } else if (collapseTargetScrollX != null) {
+                capturedExpandScrollX = collapseTargetScrollX!!.toFloat()
             }
+            collapseTargetScrollX = null
             capturedCollapseScrollY = 0f
             morphSourceText = text.takeIf { it.isNotEmpty() }
             expanded = true
         } else {
+            val preferredScroll = if (text == preExpandText && fieldState.selection == preExpandSelection) {
+                preExpandScrollX
+            } else {
+                compactScrollState.value
+            }
+            collapseTargetScrollX = computeCompactScrollX(
+                text = text,
+                selection = fieldState.selection,
+                preferredScrollX = preferredScroll,
+            )
             capturedCollapseScrollY = editorScrollState.value.toFloat()
             morphSourceText = text.takeIf { it.isNotEmpty() }
             expanded = false
@@ -715,7 +817,11 @@ fun UrlInputScreen(
             // width at alpha=0 (so compactScrollState settles to its exact ground-truth offset) while a
             // lightweight line-by-line Canvas morph unfolds/folds wrapped lines seamlessly into place.
             val fadeStrength = (1f - expandProgress).coerceIn(0f, 1f)
-            val activeCompactScrollX = if (expanded) capturedExpandScrollX else compactScrollState.value.toFloat()
+            val activeCompactScrollX = when {
+                expanded -> capturedExpandScrollX
+                collapseTargetScrollX != null -> collapseTargetScrollX!!.toFloat()
+                else -> compactScrollState.value.toFloat()
+            }
             val selectionBg = LocalTextSelectionColors.current.backgroundColor
             val showFadeLayer = fadeStrength > 0.01f && (
                 (!expanded && !morphing && (compactScrollState.canScrollBackward || compactScrollState.canScrollForward)) ||
@@ -794,16 +900,22 @@ fun UrlInputScreen(
                 // so SingleLine scrollState settles to the exact final pixel on frame 1 of collapse.
                 val textWidthModifier = when {
                     expanded && expandedTextWidthPx > 0 -> {
-                        val targetW = with(density) { expandedTextWidthPx.toDp() }
-                        Modifier
-                            .wrapContentWidth(align = Alignment.Start, unbounded = true)
-                            .width(targetW)
+                        Modifier.layout { measurable, constraints ->
+                            val w = expandedTextWidthPx
+                            val placeable = measurable.measure(constraints.copy(minWidth = w, maxWidth = w))
+                            layout(constraints.constrainWidth(placeable.width), placeable.height) {
+                                placeable.placeRelative(0, 0)
+                            }
+                        }
                     }
-                    !expanded && morphing && compactEditorWidthPx > 0 -> {
-                        val targetW = with(density) { compactEditorWidthPx.toDp() }
-                        Modifier
-                            .wrapContentWidth(align = Alignment.Start, unbounded = true)
-                            .width(targetW)
+                    !expanded && !settledCompact && compactEditorWidthPx > 0 -> {
+                        Modifier.layout { measurable, constraints ->
+                            val w = compactEditorWidthPx
+                            val placeable = measurable.measure(constraints.copy(minWidth = w, maxWidth = w))
+                            layout(constraints.constrainWidth(placeable.width), placeable.height) {
+                                placeable.placeRelative(0, 0)
+                            }
+                        }
                     }
                     else -> Modifier.fillMaxWidth()
                 }
@@ -828,16 +940,7 @@ fun UrlInputScreen(
                         BasicTextField(
                             state = fieldState,
                             scrollState = if (expanded) multilineInternalScrollState else compactScrollState,
-                            inputTransformation = if (expanded) {
-                                InputTransformation {
-                                    var i = length - 1
-                                    while (i >= 0) {
-                                        val ch = charAt(i)
-                                        if (ch == '\n' || ch == '\r') replace(i, i + 1, "")
-                                        i--
-                                    }
-                                }
-                            } else null,
+                            inputTransformation = if (expanded) stripNewlines else null,
                             lineLimits = if (expanded) TextFieldLineLimits.MultiLine() else TextFieldLineLimits.SingleLine,
                             textStyle = textStyle,
                             cursorBrush = SolidColor(ViaTheme.colors.accent),
