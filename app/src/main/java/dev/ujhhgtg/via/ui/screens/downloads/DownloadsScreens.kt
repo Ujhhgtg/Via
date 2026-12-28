@@ -52,8 +52,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
@@ -75,6 +78,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import dev.ujhhgtg.via.R
 import dev.ujhhgtg.via.browser.UrlClipboard
+import dev.ujhhgtg.via.browser.UrlParser
 import dev.ujhhgtg.via.common.LocalNetworkAccess
 import dev.ujhhgtg.via.common.httpClient
 import dev.ujhhgtg.via.data.BrowserPreferences
@@ -316,7 +320,14 @@ fun DownloadsScreen(onBack: () -> Unit) {
                 runCatching { DownloadPackageArchive.kind(context.applicationContext, uri) }
                     .getOrDefault(DownloadPackageArchive.Kind.OTHER)
             }
-            if (kind == DownloadPackageArchive.Kind.BUNDLE && !choose) {
+            if (choose) {
+                val activity = context.findActivity() ?: return@launch
+                DownloadOpenWith.show(activity, record, kind == DownloadPackageArchive.Kind.APK) {
+                    navigator.push(ViaRoute.PdfViewer(uri.toString(), record.name))
+                }
+                return@launch
+            }
+            if (kind == DownloadPackageArchive.Kind.BUNDLE) {
                 context.startActivity(SplitPackageInstallerActivity.intent(context, uri))
                 return@launch
             }
@@ -327,13 +338,6 @@ fun DownloadsScreen(onBack: () -> Unit) {
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             } else {
                 DownloadFiles.openIntent(context, record) ?: return@launch
-            }
-            if (choose) {
-                val activity = context.findActivity() ?: return@launch
-                DownloadOpenWith.show(activity, record, kind == DownloadPackageArchive.Kind.APK) {
-                    navigator.push(ViaRoute.PdfViewer(uri.toString(), record.name))
-                }
-                return@launch
             }
             if (runCatching { context.startActivity(intent) }.isSuccess) return@launch
             if (runCatching { context.startActivity(Intent.createChooser(intent, record.name)) }.isSuccess) return@launch
@@ -534,26 +538,36 @@ fun DownloadsScreen(onBack: () -> Unit) {
                                             val frac = if (record.totalSize > 0) {
                                                 (record.downloadedSize.toFloat() / record.totalSize).coerceIn(0f, 1f)
                                             } else 1f
+                                            val trackColor = ViaTheme.colors.controlStroke
+                                            val progressStartColor = ViaTheme.colors.accentPressed
+                                            val progressEndColor = ViaTheme.colors.accent
                                             Box(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
                                                     .height(2.dp)
-                                                    .clip(RoundedCornerShape(2.dp))
-                                                    .background(ViaTheme.colors.controlStroke),
-                                            ) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth(frac)
-                                                        .fillMaxHeight()
-                                                        .background(
-                                                            Brush.horizontalGradient(
-                                                                listOf(ViaTheme.colors.accentPressed, ViaTheme.colors.accent),
-                                                            ),
-                                                        ),
-                                                )
-                                            }
+                                                    .drawBehind {
+                                                        val radius = CornerRadius(2.dp.toPx())
+                                                        drawRoundRect(color = trackColor, cornerRadius = radius)
+                                                        val fillWidth = size.width * frac
+                                                        if (fillWidth > 0f) {
+                                                            val rtl = layoutDirection == LayoutDirection.Rtl
+                                                            val clipLeft = if (rtl) size.width - fillWidth else 0f
+                                                            val clipRight = if (rtl) size.width else fillWidth
+                                                            clipRect(left = clipLeft, right = clipRight) {
+                                                                drawRoundRect(
+                                                                    brush = Brush.horizontalGradient(
+                                                                        listOf(progressStartColor, progressEndColor),
+                                                                    ),
+                                                                    cornerRadius = radius,
+                                                                )
+                                                            }
+                                                        }
+                                                    },
+                                            )
+                                            Spacer(modifier = Modifier.height(2.dp))
+                                        } else {
+                                            Spacer(modifier = Modifier.height(4.dp))
                                         }
-                                        Spacer(modifier = Modifier.height(4.dp))
                                         BasicText(
                                             text = DownloadPresentation.detail(context, record, coordinator.speed(record.id)),
                                             style = ViaTheme.typography.rowSummary.copy(fontSize = 11.sp, color = ViaTheme.colors.secondaryText),
@@ -562,10 +576,10 @@ fun DownloadsScreen(onBack: () -> Unit) {
                                         )
                                     }
                                     if (editing) {
-                                        Spacer(Modifier.width(16.dp))
+                                        Spacer(Modifier.width(20.dp))
                                         ViaCheckbox(checked = isSelected)
                                     } else if (!record.isComplete) {
-                                        Spacer(Modifier.width(4.dp))
+                                        Spacer(Modifier.width(8.dp))
                                         ViaIconButton(
                                             iconRes = if (record.isActive) R.drawable.pause_circle else R.drawable.download_circle,
                                             contentDescription = stringResource(if (record.isActive) R.string.download_action_pause else R.string.download_action_resume),
@@ -619,22 +633,24 @@ fun DownloadsScreen(onBack: () -> Unit) {
             onDismissRequest = { showNewDownloadDialog = false },
             title = stringResource(R.string.action_new),
             fields = listOf(
-                ViaInputFieldSpec("", stringResource(R.string.info_url), 1),
-                ViaInputFieldSpec("", stringResource(R.string.hint_title), 1),
+                ViaInputFieldSpec("https://", stringResource(R.string.hint_url), 1),
+                ViaInputFieldSpec("", stringResource(R.string.file_name), 1),
             ),
-            positiveText = stringResource(android.R.string.ok),
+            positiveText = stringResource(R.string.action_download_file),
             negativeText = stringResource(android.R.string.cancel),
             onConfirm = { vals ->
                 val url = vals.getOrNull(0)?.trim().orEmpty()
-                if (!URLUtil.isNetworkUrl(url)) {
-                    toast.show(resources.getString(R.string.url_is_invalid))
+                if (!URLUtil.isNetworkUrl(url) || !UrlParser(url).isValid) {
+                    toast.show(resources.getString(R.string.cannot_work))
                     return@ViaInputDialog
                 }
                 val fileName = vals.getOrNull(1)?.trim().orEmpty().ifEmpty { DownloadFiles.name(url, null, null) }
+                val mime = DownloadMimeTypes.mime(fileName.substringAfterLast('.', ""), "application/octet-stream")
                 resumeRecord(
                     DownloadRecord(
                         name = fileName,
                         url = url,
+                        mimeType = mime,
                         path = BrowserPreferences(context).downloadDirectory,
                         chunks = 8,
                         flags = 1,
@@ -646,17 +662,21 @@ fun DownloadsScreen(onBack: () -> Unit) {
 
     reselectPrompt?.let { record ->
         val dir = BrowserPreferences(context).downloadDirectory
-        ViaAlertDialog(
-            onDismissRequest = { reselectPrompt = null },
-            title = stringResource(R.string.title_permission_denied),
-            message = stringResource(R.string.message_reselect_download_location),
-            positiveText = stringResource(android.R.string.ok),
-            negativeText = stringResource(android.R.string.cancel),
-            onPositiveClick = { _, _ ->
-                pendingDestination = record
-                runCatching { directoryPicker.launch(dir.toUri()) }
-            },
-        )
+        if (!dir.startsWith("content://")) {
+            reselectPrompt = null
+        } else {
+            ViaAlertDialog(
+                onDismissRequest = { reselectPrompt = null },
+                title = stringResource(R.string.title_permission_denied),
+                message = stringResource(R.string.message_reselect_download_location),
+                positiveText = stringResource(android.R.string.ok),
+                negativeText = stringResource(android.R.string.cancel),
+                onPositiveClick = { _, _ ->
+                    pendingDestination = record
+                    runCatching { directoryPicker.launch(dir.toUri()) }
+                },
+            )
+        }
     }
 
     actionTarget?.let { record ->
@@ -750,7 +770,8 @@ fun DownloadsScreen(onBack: () -> Unit) {
                 var retry = record
                 if (DownloadFiles.exists(context, record) && !DownloadFiles.remove(context, record)) {
                     val cur = BrowserPreferences(context).downloadDirectory
-                    if (cur != record.path) retry = record.copy(path = cur, fileUri = null)
+                    if (cur == record.path) return@ViaAlertDialog
+                    retry = record.copy(path = cur, fileUri = null)
                 }
                 resumeRecord(retry, redownload = true, prompt = true)
             },
@@ -832,6 +853,12 @@ fun DownloadConfirmationDialog(
 
     LaunchedEffect(initialRequest.url) {
         if (URLUtil.isNetworkUrl(request.url) && length <= 0 && request.streamId == null) {
+            val allowed = kotlinx.coroutines.suspendCancellableCoroutine { cont ->
+                LocalNetworkAccess.check(context, request.url) { permitted ->
+                    if (cont.isActive) cont.resumeWith(Result.success(permitted))
+                }
+            }
+            if (!allowed) return@LaunchedEffect
             val meta = withContext(Dispatchers.IO) {
                 val cookie = Engines.backend.cookies.get(request.url)
                 try {
@@ -869,7 +896,7 @@ fun DownloadConfirmationDialog(
     ViaFormDialog(
         onDismissRequest = onDismiss,
         title = stringResource(R.string.dialog_download),
-        maxLines = 2,
+        maxLines = 1,
         dismissOnClickOutside = false,
         startActions = if (showLinkActions) {
             {
@@ -921,7 +948,7 @@ fun DownloadConfirmationDialog(
             onValueChange = { fileName = it },
             hint = stringResource(R.string.file_name),
             singleLine = true,
-            modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 8.dp),
+            modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp),
         )
         ViaText(
             text = stringResource(R.string.file_size, DownloadPresentation.size(length)),
