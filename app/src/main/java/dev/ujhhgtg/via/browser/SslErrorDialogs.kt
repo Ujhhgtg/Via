@@ -38,11 +38,14 @@ internal object SslErrorDialogs {
         val errorHost = DocumentPolicy.host(error.url)
         val pageHost = DocumentPolicy.host(pageUrl.orEmpty())
         val host = errorHost.ifEmpty { pageHost }
-        choices[host]?.let { allow -> if (allow) handler.proceed() else handler.cancel(); return }
-        if (errorHost.isNotEmpty() && pageHost.isNotEmpty() && errorHost != pageHost && error.primaryError != Kind.UNTRUSTED) {
+        val canonicalErrorHost = dev.ujhhgtg.via.common.IpAddress.canonicalHostForCompare(errorHost).orEmpty()
+        val canonicalPageHost = dev.ujhhgtg.via.common.IpAddress.canonicalHostForCompare(pageHost).orEmpty()
+        val cacheHost = canonicalErrorHost.ifEmpty { canonicalPageHost }
+        choices[cacheHost]?.let { allow -> if (allow) handler.proceed() else handler.cancel(); return }
+        if (canonicalErrorHost.isNotEmpty() && canonicalPageHost.isNotEmpty() && canonicalErrorHost != canonicalPageHost && error.primaryError != Kind.UNTRUSTED) {
             handler.cancel(); return
         }
-        val key = "$host:${warningTypes.joinToString(",") { it.id }}"
+        val key = "$cacheHost:${warningTypes.joinToString(",") { it.id }}"
         pending[key]?.let { it += handler; return }
         pending[key] = mutableListOf(handler)
 
@@ -61,7 +64,7 @@ internal object SslErrorDialogs {
             addLink(link, start, start + descriptions.length)
         }
         fun complete(allow: Boolean, remember: Boolean) {
-            if (remember && host.isNotEmpty()) choices[host] = allow
+            if (remember && cacheHost.isNotEmpty()) choices[cacheHost] = allow
             val waiting = pending.remove(key) ?: listOf(handler)
             waiting.forEach { if (allow) it.proceed() else it.cancel() }
         }

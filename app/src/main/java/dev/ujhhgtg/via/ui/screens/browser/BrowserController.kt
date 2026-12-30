@@ -1682,7 +1682,7 @@ class BrowserController(
             request.cancel()
         } else {
             request.proceed(username, password)
-            httpAuthorization[request.host] = basicAuthorization(username, password)
+            httpAuthorization[request.host.lowercase(Locale.ROOT)] = basicAuthorization(username, password)
         }
     }
 
@@ -3112,7 +3112,7 @@ class BrowserController(
                         }
                         ContextMenuItem.VIEW_IMAGE -> {
                             val address = src ?: return@items
-                            val domain = UrlResolver.host(address).orEmpty()
+                            val domain = UrlResolver.siteKey(address).orEmpty()
                             val configuration = (siteConfigurations.get(domain) ?: SiteConfiguration(domain, null))
                                 .withEnabled(true).withBoolean(SiteFlags.IMAGES, true)
                             siteConfigurations.setTemporary(configuration)
@@ -3771,7 +3771,7 @@ class BrowserController(
         streamId: String?,
         fileName: String? = null,
     ) {
-        val headers = url.toUri().host?.let { httpAuthorization[it] }?.let { mapOf("Authorization" to it) } ?: emptyMap()
+        val headers = UrlResolver.host(url)?.let { httpAuthorization[it] }?.let { mapOf("Authorization" to it) } ?: emptyMap()
         activity.lifecycleScope.launch {
             val request = DownloadRequest(
                 url, userAgent = userAgent, contentDisposition = disposition, referrer = referrer,
@@ -4627,7 +4627,8 @@ class BrowserController(
     }
 
     private fun adBlockingFor(url: String): Boolean =
-        siteConfigurations.get(UrlResolver.host(url) ?: url)?.adBlocking(preferences.webFlags) ?: (preferences.webFlags and WebFlags.AD_BLOCKING != 0L)
+        UrlResolver.siteKey(url)?.let(siteConfigurations::get)?.takeIf { it.isEnabled }?.adBlocking(preferences.webFlags)
+            ?: (preferences.webFlags and WebFlags.AD_BLOCKING != 0L)
 
     private fun adMarkedFor(url: String): Boolean {
         val siteHost = UrlResolver.host(url).orEmpty()

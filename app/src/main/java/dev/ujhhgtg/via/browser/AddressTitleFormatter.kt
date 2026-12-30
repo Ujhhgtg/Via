@@ -54,19 +54,10 @@ internal object AddressTitleFormatter {
     /** z8.b0.E calls i6.g0.f, then caps the decoded display URL at 8192 UTF-16 units. */
     internal fun displayUrl(url: String?): String? = url?.let { UrlInputText.display(it).take(8192) }
 
-    /**
-     * i6.i0.f deliberately uses string delimiters rather than Uri.host: preserve
-     * its case, query-without-slash and first-colon behavior, including IPv6.
-     */
+    /** Extracts the display host (without scheme, userinfo, port, path, query, or fragment), preserving IPv6 literals. */
     internal fun domain(url: String?): String {
-        if (url == null) return ""
-        val scheme = url.indexOf("://")
-        if (scheme < 0) return ""
-        val start = scheme + 3
-        val end = url.indexOf('/', start).takeIf { it >= 0 } ?: url.length
-        val authority = url.substring(start, end)
-        val colon = authority.indexOf(':')
-        return if (colon >= 0) authority.substring(0, colon) else authority
+        if (url == null || "://" !in url) return ""
+        return dev.ujhhgtg.via.common.IpAddress.extractHost(url, lowercase = false).orEmpty()
     }
 
     /** z8.b0.G, including the retained external search providers' original title fixes. */

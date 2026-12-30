@@ -83,7 +83,7 @@ class WebDavClient(private val configuration: SyncConfiguration) : Closeable {
     private var clientNonce: String? = null
 
     private val ownedClient: HttpClient? = if (configuration.trustSelfSigned && baseUri.scheme.equals("https", ignoreCase = true)) {
-        buildHttpClient(trustHost = baseUri.host)
+        buildHttpClient(trustHost = dev.ujhhgtg.via.common.IpAddress.canonicalHostForCompare(baseUri.host))
     } else null
 
     private val client: HttpClient get() = ownedClient ?: sharedNoRedirectClient
@@ -134,10 +134,13 @@ class WebDavClient(private val configuration: SyncConfiguration) : Closeable {
         return configuration.baseUrl + clean
     }
 
-    private fun sameOrigin(a: URI, b: URI): Boolean =
-        a.scheme.equals(b.scheme, ignoreCase = true) &&
-            a.host.equals(b.host, ignoreCase = true) &&
+    private fun sameOrigin(a: URI, b: URI): Boolean {
+        val hostA = dev.ujhhgtg.via.common.IpAddress.canonicalHostForCompare(a.host)
+        val hostB = dev.ujhhgtg.via.common.IpAddress.canonicalHostForCompare(b.host)
+        return a.scheme.equals(b.scheme, ignoreCase = true) &&
+            hostA != null && hostA == hostB &&
             effectivePort(a) == effectivePort(b)
+    }
 
     private fun effectivePort(uri: URI): Int = when {
         uri.port > 0 -> uri.port
@@ -442,7 +445,9 @@ class WebDavClient(private val configuration: SyncConfiguration) : Closeable {
                             init(null, arrayOf(trustManager), SecureRandom())
                         }
                         sslSocketFactory(sslContext.socketFactory, trustManager)
-                        hostnameVerifier(HostnameVerifier { hostname, _ -> hostname.equals(trustHost, ignoreCase = true) })
+                        hostnameVerifier(HostnameVerifier { hostname, _ ->
+                            dev.ujhhgtg.via.common.IpAddress.canonicalHostForCompare(hostname) == trustHost
+                        })
                     }
                 }
             }

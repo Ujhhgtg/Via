@@ -55,7 +55,15 @@ object UrlResolver {
                     append(input.substring(0, host[0]))
                 }
                 val value = input.substring(host[0], host[1])
-                append(if (isHttp) UrlPunycode.encodeHost(UrlParser.normalizeDots(value).lowercase(Locale.ROOT)) else value)
+                val formattedHost = when {
+                    isHttp && dev.ujhhgtg.via.common.IpAddress.isBareIpv6Literal(value) ->
+                        "[${dev.ujhhgtg.via.common.IpAddress.normalizeIpv6Inner(value)}]"
+                    isHttp && value.startsWith('[') && value.endsWith(']') ->
+                        dev.ujhhgtg.via.common.IpAddress.normalizeBracketedIpv6(value)
+                    isHttp -> UrlPunycode.encodeHost(UrlParser.normalizeDots(value).lowercase(Locale.ROOT))
+                    else -> value
+                }
+                append(formattedHost)
                 if (host[1] < input.length) append(input.substring(host[1]))
             } else if (schemeRange != null) {
                 append(input.substring(schemeRange[0], schemeRange[1]).lowercase(Locale.ROOT))
@@ -67,7 +75,7 @@ object UrlResolver {
     }
 
     private fun usesHttp(host: String): Boolean {
-        if (host.startsWith('[') || ':' in host || host.count { it == '.' } == 3 && host.all { it == '.' || it in '0'..'9' }) return true
+        if (host.startsWith('[') || ':' in host || dev.ujhhgtg.via.common.IpAddress.parseStrictIpv4(host) != null) return true
         val length = if (host.last() == '.') host.length - 1 else host.length
         val dot = host.lastIndexOf('.', length - 1)
         return dot < 0 || when (TopLevelDomains.hash(host.substring(dot + 1, length).lowercase(Locale.ROOT))) {
@@ -96,7 +104,32 @@ object UrlResolver {
             val pair = pairs.indexOf(previous)
             val closing = if (pair >= 0 && pair % 2 == 0) pairs[pair + 1] else ' '
             val contentStart = separator + 3
-            var end = (contentStart until input.length).firstOrNull { input[it] == closing || input[it].isWhitespace() || input[it] == '\u00a0' } ?: -1
+            var bracketDepth = 0
+            var end = -1
+            for (i in contentStart until input.length) {
+                val c = input[i]
+                if (c.isWhitespace() || c == '\u00a0') {
+                    end = i
+                    break
+                }
+                if (closing == ']') {
+                    if (c == '[') {
+                        bracketDepth++
+                        continue
+                    }
+                    if (c == ']') {
+                        if (bracketDepth > 0) {
+                            bracketDepth--
+                            continue
+                        }
+                        end = i
+                        break
+                    }
+                } else if (c == closing) {
+                    end = i
+                    break
+                }
+            }
             if (end < 0) {
                 if (start == 0) return emptyList()
                 end = input.length
@@ -136,6 +169,7 @@ object UrlResolver {
         if (text.isEmpty()) return null
         val colon = text.indexOf(':')
         if (colon <= 0 || colon + 1 >= text.length || text[colon + 1].isWhitespace() || text[colon + 1] == '\u00a0') return null
+        if (dev.ujhhgtg.via.common.IpAddress.isBareIpv6Input(text)) return null
         val first = text[0]
         if (first !in 'a'..'z' && first !in 'A'..'Z') return null
         for (i in 1 until colon) {
@@ -182,14 +216,29 @@ object UrlResolver {
         return scheme !in INTERNAL_OR_WEB_SCHEMES
     }
 
-    fun host(value: String?): String? = runCatching { trimInput(value).toUri().host?.lowercase() }.getOrNull()
+    fun host(value: String?): String? {
+        val trimmed = trimInput(value)
+        if (trimmed.isEmpty()) return null
+        dev.ujhhgtg.via.common.IpAddress.extractHost(trimmed)?.let { return it }
+        return runCatching { trimmed.toUri().host?.lowercase(Locale.ROOT) }.getOrNull()
+    }
 
     /** SiteConf keys include the port, as in i6.i0.e and the permission client e8.y0. */
-    fun siteKey(value: String?): String? = runCatching {
-        val uri = trimInput(value).toUri()
-        val host = uri.host?.lowercase() ?: return null
-        if (uri.port == -1) host else "$host:${uri.port}"
-    }.getOrNull()
+    fun siteKey(value: String?): String? {
+        val trimmed = trimInput(value)
+        if (trimmed.isEmpty()) return null
+        dev.ujhhgtg.via.common.IpAddress.extractAuthority(trimmed)?.let { return it }
+        return runCatching {
+            val uri = trimmed.toUri()
+            val host = uri.host?.lowercase(Locale.ROOT) ?: return null
+            if (uri.port == -1) host else "$host:${uri.port}"
+        }.getOrNull()
+    }
+
+    /** Normalizes manual site-setting / zoom-exception host or URL input into a canonical SiteConf key. */
+    fun normalizeSiteKey(raw: String): String =
+        dev.ujhhgtg.via.common.IpAddress.normalizeSiteKeyInput(raw)
+            ?: UrlPunycode.encodeHost(raw.trim()).lowercase(Locale.ROOT)
 
     /** Extracts the payload used by common download-manager schemes. */
     fun unwrapDownloadScheme(value: String?): String? {

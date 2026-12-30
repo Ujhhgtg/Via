@@ -16,7 +16,7 @@ internal fun ResourceRequest.toFilterRequest(topUrl: String?): FilterRequest {
     val sourceHost = FilterRule.host(topUrl)
     val resourceHost = FilterRule.host(target)
     return FilterRequest(target, topUrl, resourceType, isMainFrame,
-        sourceHost != null && resourceHost != null && resourceHost != sourceHost && !resourceHost.contains(FilterRule.baseDomain(sourceHost)), headers, mask)
+        FilterRule.isThirdParty(resourceHost, sourceHost), headers, mask)
 }
 
 /** Content bits for an engine-classified request; documents use the generic content bit, as b5.c.l does for main frames. */

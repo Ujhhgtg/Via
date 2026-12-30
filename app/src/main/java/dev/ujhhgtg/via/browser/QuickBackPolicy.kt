@@ -43,7 +43,7 @@ internal class QuickBackPolicy(
 
     companion object {
         /** z8.b0.J compares the unmodified i6.i0.e authority, including its port. */
-        internal fun allowedAuthority(authority: String): Boolean = !(authority.startsWith("192.168.") ||
+        internal fun allowedAuthority(authority: String): Boolean = !(dev.ujhhgtg.via.common.IpAddress.isPrivateOrLoopbackAuthority(authority) ||
             authority == "x.com" || authority == "metaso.cn" || excludedAuthorities.any { authority.contains(it) })
 
         private val excludedAuthorities = arrayOf("forum.softpedia.com", "3g.163.com", "bbs.binmt.cc",

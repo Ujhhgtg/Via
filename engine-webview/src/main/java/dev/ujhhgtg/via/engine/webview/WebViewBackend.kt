@@ -163,11 +163,15 @@ object WebViewBackend : BrowserBackend {
         }
     }
 
-    private fun clearCookieDatabase(context: Context, url: String): Boolean {
-        val parsed = url.toHttpUrlOrNull() ?: return false
-        val domains = ArrayList<String>()
+    private fun isIpHost(host: String): Boolean = dev.ujhhgtg.via.common.IpAddress.isIpLiteral(host)
+
+    internal fun cookieDatabaseHostKeys(url: String): List<String> {
+        val parsed = url.toHttpUrlOrNull() ?: return emptyList()
         var host = parsed.host
         val root = parsed.topPrivateDomain()
+        if (':' in host) return listOf("[$host]", host)
+        if (isIpHost(host)) return listOf(host)
+        val domains = ArrayList<String>()
         while (true) {
             domains += host; domains += ".$host"
             if (host == root) break
@@ -175,6 +179,46 @@ object WebViewBackend : BrowserBackend {
             if (root == null || dot < 0) break
             host = host.substring(dot + 1)
         }
+        return domains
+    }
+
+    internal fun cookieExpireHeaders(url: String, name: String, path: String?, domain: String?): List<String> {
+        val parsed = url.toHttpUrlOrNull() ?: return emptyList()
+        val root = parsed.topPrivateDomain()
+        val isIp = isIpHost(parsed.host)
+        val paths = ArrayList<String>().apply {
+            add(""); var p = ""
+            parsed.encodedPathSegments.forEach { p += "/$it"; add(p) }
+        }
+        return buildList {
+            if (path == null || domain == null) {
+                if (isIp) {
+                    paths.forEach { route -> add("$name=;Path=$route;Max-Age=0") }
+                } else {
+                    val domains = ArrayList<String>().apply {
+                        var host = parsed.host; add(host)
+                        root?.let { top -> while (host != top) { host = host.substring(host.indexOf('.') + 1); add(host) } }
+                        add("")
+                    }
+                    domains.forEach { host ->
+                        paths.forEach { route ->
+                            if (host.isEmpty()) add("$name=;Path=$route;Max-Age=0")
+                            else add("$name=;Domain=$host;Path=$route;Max-Age=0")
+                        }
+                    }
+                }
+            } else {
+                add("$name=;Path=$path;Max-Age=0")
+                if (!isIp && domain.isNotEmpty()) {
+                    add("$name=;Domain=$domain;Path=$path;Max-Age=0")
+                }
+            }
+        }
+    }
+
+    private fun clearCookieDatabase(context: Context, url: String): Boolean {
+        val domains = cookieDatabaseHostKeys(url)
+        if (domains.isEmpty()) return false
         val file = File(context.dataDir, "app_webview/Default/Cookies")
         return file.isFile && runCatching {
             SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READWRITE).use { database ->
@@ -186,28 +230,17 @@ object WebViewBackend : BrowserBackend {
     }
 
     private fun expireCookies(url: String): Boolean = runCatching {
-        val parsed = url.toHttpUrlOrNull() ?: return false
-        val paths = ArrayList<String>().apply {
-            add(""); var path = ""
-            parsed.encodedPathSegments.forEach { path += "/$it"; add(path) }
-        }
-        val domains = ArrayList<String>().apply {
-            var host = parsed.host; add(host)
-            parsed.topPrivateDomain()?.let { root -> while (host != root) { host = host.substring(host.indexOf('.') + 1); add(host) } }
-            add("")
-        }
+        if (url.toHttpUrlOrNull() == null) return false
         val manager = CookieManager.getInstance()
         val infos = if (WebViewFeature.isFeatureSupported(WebViewFeature.GET_COOKIE_INFO)) CookieManagerCompat.getCookieInfo(manager, url)
             else manager.getCookie(url)?.takeIf(String::isNotEmpty)?.split(';').orEmpty()
         infos.forEach { info ->
             val parts = info.split(';').map { it.split('=', limit = 2).let { pair -> pair[0].trim() to pair.getOrNull(1)?.trim() } }
             val name = parts.first().first
-            val path = parts.firstOrNull { it.first.equals("path", true) }
-            val domain = parts.firstOrNull { it.first.equals("domain", true) }
-            if (path == null || domain == null) domains.forEach { host -> paths.forEach { route -> manager.setCookie(url, "$name=;Domain=$host;Path=$route;Max-Age=0", null) } }
-            else {
-                manager.setCookie(url, "$name=;Path=${path.second};Max-Age=0", null)
-                manager.setCookie(url, "$name=;Domain=${domain.second};Path=${path.second};Max-Age=0", null)
+            val path = parts.firstOrNull { it.first.equals("path", true) }?.second
+            val domain = parts.firstOrNull { it.first.equals("domain", true) }?.second
+            cookieExpireHeaders(url, name, path, domain).forEach { header ->
+                manager.setCookie(url, header, null)
             }
         }
         true

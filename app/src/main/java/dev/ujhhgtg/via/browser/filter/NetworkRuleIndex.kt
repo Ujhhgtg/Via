@@ -74,7 +74,7 @@ class NetworkRuleIndex(rules: List<FilterRule> = emptyList()) {
         if (exceptionUrls.isEmpty() && exceptionDomains.isEmpty()) return match
 
         val pageHost = literalHost(request.topUrl)
-        val thirdParty = targetHost != null && pageHost != null && targetHost != pageHost && !targetHost.contains(baseDomain(pageHost))
+        val thirdParty = FilterRule.isThirdParty(targetHost, pageHost)
         var start = url.indexOf("://").let { if (it < 0) 0 else it + 3 }
         var candidates = 0
         while (start <= url.length - 5 && candidates < 32) {
@@ -154,14 +154,19 @@ class NetworkRuleIndex(rules: List<FilterRule> = emptyList()) {
         private fun fastHost(entry: Entry): String? {
             val pattern = entry.rule.pattern
             if (entry.flags != 0 || entry.rule.domainRules.isNotEmpty() || pattern.length < 3 ||
-                pattern.first() != '|' || pattern.last() != '^' || pattern[1] == '.' || pattern[pattern.length - 2] == '.') return null
+                pattern.first() != '|' || pattern.last() != '^') return null
+            val candidate = pattern.substring(1, pattern.lastIndex)
+            if (dev.ujhhgtg.via.common.IpAddress.isBracketedIpv6Literal(candidate)) {
+                return dev.ujhhgtg.via.common.IpAddress.normalizeBracketedIpv6(candidate)
+            }
+            if (candidate.first() == '.' || candidate.last() == '.') return null
             var dot = -1
-            for (index in 1 until pattern.lastIndex) {
-                val char = pattern[index]
+            for (index in candidate.indices) {
+                val char = candidate[index]
                 if (char == '.') { if (dot == index - 1) return null; dot = index }
                 else if (char !in 'A'..'Z' && char !in 'a'..'z' && char !in '0'..'9' && char != '-') return null
             }
-            return if (dot < 0) null else pattern.substring(1, pattern.lastIndex)
+            return if (dot < 0) null else candidate
         }
 
         /** b5.c.g starts its '$' search after the scheme; h searches '$' from the beginning. */
@@ -194,24 +199,8 @@ class NetworkRuleIndex(rules: List<FilterRule> = emptyList()) {
             return result
         }
 
-        /** b5.c.m/p/s use literal, case-sensitive host text, not URI normalization or a public-suffix list. */
-        private fun literalHost(url: String?): String? {
-            if (url.isNullOrEmpty()) return null
-            var host = url.indexOf("://").let { if (it < 0) url else url.substring(it + 3) }
-            val slash = host.indexOf('/')
-            if (slash > 0) host = host.substring(0, slash)
-            val colon = host.lastIndexOf(':')
-            return if (colon > 0) host.substring(0, colon) else host
-        }
-        private fun baseDomain(host: String): String {
-            val last = host.lastIndexOf('.')
-            if (last < 0) return host
-            val previous = host.lastIndexOf('.', last - 1)
-            if (previous < 0) return host
-            val start = if ("|com|net|org|gov|co|".contains("|${host.substring(previous + 1, last)}|"))
-                host.lastIndexOf('.', previous - 1) else previous
-            return host.substring(start + 1)
-        }
+        private fun literalHost(url: String?): String? = dev.ujhhgtg.via.common.IpAddress.extractLiteralHost(url)
+        private fun baseDomain(host: String): String = FilterRule.baseDomain(host)
         private fun matches(rule: FilterRule, url: String, pageHost: String?, typeMask: Int, thirdParty: Boolean): Boolean {
             val mask = rule.mask and 0x7ff0
             if (mask != 0 && typeMask and mask == 0) return false
@@ -222,9 +211,9 @@ class NetworkRuleIndex(rules: List<FilterRule> = emptyList()) {
                     for (domain in rule.domainRules) {
                         if (domain.isEmpty()) continue
                         if (domain[0] == '~') {
-                            if (pageHost.contains(domain.substring(1))) return false
+                            if (FilterRule.domainMatches(pageHost, domain.substring(1))) return false
                             included = true
-                        } else if (pageHost.contains(domain)) { included = true; break }
+                        } else if (FilterRule.domainMatches(pageHost, domain)) { included = true; break }
                     }
                     if (!included) return false
                 } else if (rule.domainRules[0][0] != '~') return false

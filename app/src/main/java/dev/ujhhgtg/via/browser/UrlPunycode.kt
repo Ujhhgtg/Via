@@ -75,13 +75,19 @@ internal object UrlPunycode {
         if (value.isEmpty()) return value
         val scheme = value.indexOf("://")
         val authorityStart = if (scheme < 0) 0 else scheme + 3
-        val authorityEnd = findAuthorityEnd(value, authorityStart)
+        val authorityEnd = dev.ujhhgtg.via.common.IpAddress.authorityEnd(value, authorityStart)
         val userInfoAt = value.indexOf('@', authorityStart).takeIf { it in authorityStart..<authorityEnd }
         val hostStart = if (userInfoAt != null) userInfoAt + 1 else authorityStart
         if (hostStart >= authorityEnd) return value
 
-        // Leave bracketed IPv6 literals untouched.
-        if (value[hostStart] == '[') return value
+        // Normalize bracketed IPv6 literals (lowercase hex, RFC 6874 Zone ID), leaving path untouched.
+        if (value[hostStart] == '[') {
+            val close = value.indexOf(']', hostStart)
+            if (close !in (hostStart + 1)..<authorityEnd) return value
+            val rawIpv6 = value.substring(hostStart, close + 1)
+            val normalizedIpv6 = dev.ujhhgtg.via.common.IpAddress.normalizeBracketedIpv6(rawIpv6)
+            return if (normalizedIpv6 == rawIpv6) value else value.substring(0, hostStart) + normalizedIpv6 + value.substring(close + 1)
+        }
 
         val portColon = value.indexOf(':', hostStart).takeIf { it in hostStart..<authorityEnd }
         val hostEnd = portColon ?: authorityEnd
@@ -366,14 +372,6 @@ internal object UrlPunycode {
             -> true
             else -> false
         }
-    }
-
-    private fun findAuthorityEnd(value: String, start: Int): Int {
-        for (i in start until value.length) {
-            val c = value[i]
-            if (c == '/' || c == '?' || c == '#') return i
-        }
-        return value.length
     }
 
     private fun threshold(k: Int, bias: Int): Int = when {

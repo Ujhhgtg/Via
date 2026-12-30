@@ -74,12 +74,7 @@ class FilterEngine(webViewMajorVersion: Int = Int.MAX_VALUE) {
     /** Returns CSS suitable for a style tag, or null when no cosmetic rules match. */
     fun cosmeticCss(url: String): String? {
         if (loading) return null
-        // x4.a.h -> b5.c.m keeps host spelling and removes only path and port.
-        var host = url.substringAfter("://", url)
-        val slash = host.indexOf('/')
-        if (slash > 0) host = host.substring(0, slash)
-        val port = host.lastIndexOf(':')
-        if (port > 0) host = host.substring(0, port)
+        val host = dev.ujhhgtg.via.common.IpAddress.extractLiteralHost(url).orEmpty()
         return if (host.isEmpty()) null else cosmeticIndex.css(host)
     }
 
@@ -109,12 +104,13 @@ internal sealed interface ParsedFilter {
 internal object FilterParser {
     fun parse(line: String): ParsedFilter? {
         val source = line.trim()
-        if (source.isEmpty() || source.startsWith("!") || source.startsWith("[") || (source.startsWith("#") && !source.startsWith("##"))) return null
+        if (source.isEmpty() || source.startsWith("!") || (source.startsWith("#") && !source.startsWith("##"))) return null
         val cosmeticMarker = when {
             source.contains("#@#") -> "#@#"
             source.contains("##") -> "##"
             else -> null
         }
+        if (cosmeticMarker == null && source.startsWith("[")) return null
         if (cosmeticMarker != null) {
             val index = source.indexOf(cosmeticMarker)
             val selector = source.substring(index + cosmeticMarker.length)
@@ -125,9 +121,13 @@ internal object FilterParser {
             return ParsedFilter.Cosmetic(FilterEngine.CosmeticRule(selector, domainRules, cosmeticMarker == "#@#"))
         }
         if (source.length < 5 || source.contains('\\')) return null
-        if (source.contains(' ')) {
-            if (!source.startsWith("127.0.0.1")) return null
-            val pattern = "|" + source.substringAfter(' ').trim() + "^"
+        if (source.contains(' ') || source.contains('\t')) {
+            val firstWs = source.indexOfFirst { it == ' ' || it == '\t' }
+            val prefix = source.substring(0, firstWs)
+            if (prefix != "127.0.0.1" && prefix != "0.0.0.0" && prefix != "::" && prefix != "::1") return null
+            val target = source.substring(firstWs + 1).trim().substringBefore('#').trim()
+            if (target.isEmpty() || target.any(Char::isWhitespace)) return null
+            val pattern = "|$target^"
             return ParsedFilter.Network(FilterRule(source, pattern))
         }
         var value = source

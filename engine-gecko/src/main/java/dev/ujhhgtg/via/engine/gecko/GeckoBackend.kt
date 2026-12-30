@@ -281,17 +281,31 @@ object GeckoBackend : BrowserBackend {
         override fun flush() = Unit
 
         override suspend fun clearForSite(context: Context, url: String): Boolean {
-            val host = url.toUri().host?.takeIf(String::isNotEmpty) ?: return false
+            val target = cookieClearTarget(url) ?: return false
             return suspendCancellableCoroutine { continuation ->
                 main.post {
-                    storage(context).clearDataFromBaseDomain(
-                        host,
-                        StorageController.ClearFlags.COOKIES
-                    )
-                        .accept({ continuation.resume(true) }, { continuation.resume(false) })
+                    val result = if (target.useHostApi) {
+                        storage(context).clearDataFromHost(target.host, StorageController.ClearFlags.COOKIES)
+                    } else {
+                        storage(context).clearDataFromBaseDomain(target.host, StorageController.ClearFlags.COOKIES)
+                    }
+                    result.accept({ continuation.resume(true) }, { continuation.resume(false) })
                 }
             }
         }
+    }
+
+    internal data class CookieClearTarget(val host: String, val useHostApi: Boolean)
+
+    internal fun cookieClearTarget(url: String): CookieClearTarget? {
+        val host = dev.ujhhgtg.via.common.IpAddress.extractHost(url)
+            ?: url.toUri().host?.takeIf(String::isNotEmpty)?.lowercase(java.util.Locale.ROOT)
+            ?: return null
+        if (dev.ujhhgtg.via.common.IpAddress.isIpLiteral(host)) {
+            val canonical = dev.ujhhgtg.via.common.IpAddress.canonicalHostForCompare(host) ?: return null
+            return CookieClearTarget(canonical, useHostApi = true)
+        }
+        return CookieClearTarget(host, useHostApi = false)
     }
 
     internal fun <T> result(value: T): GeckoResult<T> = GeckoResult.fromValue(value)

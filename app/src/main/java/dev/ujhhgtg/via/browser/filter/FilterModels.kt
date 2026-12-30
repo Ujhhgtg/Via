@@ -28,7 +28,9 @@ data class FilterRule(
     val domainRules: List<String> = domains + excludedDomains.map { "~$it" },
 ) {
     companion object {
-        fun host(url: String?): String? = runCatching { URI(url ?: "").host?.lowercase() }.getOrNull()
+        fun host(url: String?): String? =
+            dev.ujhhgtg.via.common.IpAddress.extractHost(url)
+                ?: runCatching { URI(url ?: "").host?.lowercase() }.getOrNull()
         /** w4.d.h with b5.c.u/w: case-sensitive glob, | matches / or ., ^ a separator. */
         fun wildcardMatch(pattern: String, value: String): Boolean {
             if (pattern.isEmpty()) return true
@@ -50,6 +52,7 @@ data class FilterRule(
 
         private fun separator(c: Char) = c !in '0'..'9' && c !in 'A'..'Z' && c !in 'a'..'z' && c !in "_-.%"
         fun baseDomain(host: String): String {
+            if (dev.ujhhgtg.via.common.IpAddress.isIpLiteral(host)) return host
             val last = host.lastIndexOf('.')
             if (last < 0) return host
             var previous = host.lastIndexOf('.', last - 1)
@@ -57,6 +60,13 @@ data class FilterRule(
             if (host.substring(previous + 1, last) in setOf("com", "net", "org", "gov", "co")) previous = host.lastIndexOf('.', previous - 1)
             return host.substring(previous + 1)
         }
+
+        fun isThirdParty(resourceHost: String?, sourceHost: String?): Boolean =
+            resourceHost != null && sourceHost != null && resourceHost != sourceHost &&
+                (dev.ujhhgtg.via.common.IpAddress.isIpLiteral(sourceHost) || !resourceHost.contains(baseDomain(sourceHost)))
+
+        fun domainMatches(pageHost: String, domain: String): Boolean =
+            if (dev.ujhhgtg.via.common.IpAddress.isIpLiteral(domain)) pageHost == domain else pageHost.contains(domain)
 
     }
 }

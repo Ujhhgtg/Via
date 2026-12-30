@@ -35,8 +35,8 @@ class TextZoomRepository(context: Context) {
         sites.get(stored.domain)?.takeIf { it.isEnabled && it.textZoomOverride > 0 }?.let { stored.domain to it.textZoomOverride }
     }.toMap()
 
-    /** jb.k5.n3 applies ba.c.f (the original Punycode encoder), not URL host extraction. */
-    fun encodeExceptionInput(input: String): String = UrlPunycode.encodeHost(input)
+    /** Encodes domain/IP/URL exception input consistently with SiteConf authority keys. */
+    fun encodeExceptionInput(input: String): String = dev.ujhhgtg.via.browser.UrlResolver.normalizeSiteKey(input)
 
     fun saveException(domain: String, percent: Int) {
         val key = normalize(domain)

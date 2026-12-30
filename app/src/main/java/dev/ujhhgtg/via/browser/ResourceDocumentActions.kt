@@ -112,14 +112,8 @@ class ResourceDocumentActions(private val activity: Activity, private val prefer
         /** b5.c.y/m: these are separate domain and exact-link custom filter records. */
         fun domainRule(url: String) = "||${domain(url)}^"
         fun linkRule(url: String) = "|$url"
-        private fun domain(url: String): String {
-            var value = if (url.contains("://")) url.substringAfter("://") else url
-            val slash = value.indexOf('/')
-            if (slash > 0) value = value.substring(0, slash)
-            val colon = value.lastIndexOf(':')
-            if (colon > 0) value = value.substring(0, colon)
-            return value
-        }
+        private fun domain(url: String): String =
+            dev.ujhhgtg.via.common.IpAddress.extractHost(url, lowercase = false).orEmpty()
 
         /** ua.T1 -> u4.a.r -> x4.a.q uses b5.c.k(url,null), not the current document's host. */
         fun filterRequest(url: String): FilterRequest {

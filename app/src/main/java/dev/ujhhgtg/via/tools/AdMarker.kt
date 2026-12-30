@@ -99,11 +99,7 @@ class AdMarker(private val activity: Activity, private val onRulesChanged: () ->
     companion object {
         fun rule(hostOrUrl: String, selector: String): String? {
             if (hostOrUrl.isEmpty() || selector.isEmpty()) return null
-            var host = hostOrUrl.substringAfter("://")
-            val slash = host.indexOf('/')
-            if (slash > 0) host = host.substring(0, slash)
-            val port = host.lastIndexOf(':')
-            if (port > 0) host = host.substring(0, port)
+            val host = dev.ujhhgtg.via.common.IpAddress.extractHost(hostOrUrl, lowercase = false).orEmpty()
             return host.takeIf(String::isNotEmpty)?.let { "$it##${selector.trim()}" }
         }
     }

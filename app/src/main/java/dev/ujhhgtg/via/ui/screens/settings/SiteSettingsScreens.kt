@@ -256,8 +256,7 @@ private fun AllSitesListScreen(onBack: () -> Unit) {
             positiveText = stringResource(android.R.string.ok),
             negativeText = stringResource(android.R.string.cancel),
             onConfirm = { values ->
-                val raw = values.firstOrNull().orEmpty().trim()
-                val host = UrlPunycode.encodeHost(if (raw.contains("://")) DocumentPolicy.authority(raw) else raw)
+                val host = dev.ujhhgtg.via.browser.UrlResolver.normalizeSiteKey(values.firstOrNull().orEmpty())
                 if (host.isEmpty()) return@ViaInputDialog
                 if (previous != null && host != previous) {
                     val renamed = sitesRepo.rename(previous, host)

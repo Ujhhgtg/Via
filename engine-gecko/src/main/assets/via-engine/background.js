@@ -88,8 +88,13 @@ browser.webRequest.onHeadersReceived.addListener(
   }`;
     try {
       await releaseRegistration(details.requestId);
+      const isIpv6 =
+        target.hostname.startsWith("[") || target.hostname.includes(":");
+      const matchPattern = isIpv6
+        ? target.protocol + "//*/*"
+        : target.protocol + "//" + target.hostname + "/*";
       const registration = await browser.contentScripts.register({
-        matches: [target.protocol + "//" + target.hostname + "/*"],
+        matches: [matchPattern],
         js: [{ code }],
         runAt: "document_start",
       });

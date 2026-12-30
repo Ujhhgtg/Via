@@ -23,13 +23,11 @@ object HomeIcons {
             if (value.isRecycled) 0 else maxOf(1, value.byteCount / 1024)
     }
 
-    /** y0.b also accepts bare host keys (password records). Slash precedes the '?' fallback. */
-    private fun authority(url: String): String {
+    /** Extracts the authority from a URL or bare host[:port] key without mangling IPv6 or port colons. */
+    internal fun authority(url: String): String {
         val scheme = url.indexOf("://")
-        val start = if (scheme >= 0) scheme + 3 else url.indexOf(':') + 1
-        val slash = url.indexOf('/', start)
-        val end = if (slash >= 0) slash else url.indexOf('?', start).takeIf { it >= 0 } ?: url.length
-        return url.substring(start, end)
+        val afterScheme = if (scheme >= 0) url.substring(scheme + 3) else url
+        return afterScheme.substring(0, dev.ujhhgtg.via.common.IpAddress.authorityEnd(afterScheme))
     }
 
     /** y0.d/c1.w: external favicons/<MD5(authority)>, with internal fallback and no extension. */

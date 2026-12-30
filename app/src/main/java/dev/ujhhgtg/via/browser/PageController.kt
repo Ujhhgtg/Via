@@ -356,7 +356,7 @@ class PageController(
         if (mainFrame && popupNavigationPending) {
             popupNavigationPending = false
             if (url.startsWith("http://", true) || url.startsWith("https://", true)) {
-                val domain = url.substringAfter("://").substringBefore('/').substringBefore(':')
+                val domain = DocumentPolicy.authority(url)
                 val site = siteConfiguration(domain)
                 if (site != null && !site.isEmpty) {
                     val customAgent = site.userAgentChoice != null || !site.customUserAgent.isNullOrEmpty() || site.overrides(SiteFlags.DESKTOP_MODE)

@@ -19,6 +19,15 @@ function extension() {
   const browser = { runtime: { connectNative: () => port, onMessage: event('content') },
     tabs: { onRemoved: event('removed') }, cookies: { getAll: async () => [] },
     contentScripts: { register: async options => {
+      for (const pattern of options.matches || []) {
+        if (pattern !== '<all_urls>') {
+          const m = /^https?:\/\/([^/]+)\//.exec(pattern);
+          // Firefox WebExtensions MatchPattern rejects colons and IPv6 brackets in host.
+          if (!m || /[:[\]]/.test(m[1])) {
+            throw new Error(`Invalid match pattern: ${pattern}`);
+          }
+        }
+      }
       const record = { options, removed: false };
       registrations.push(record);
       return { unregister: async () => { record.removed = true; } };
@@ -46,6 +55,21 @@ test('early injection handles explicit ports and unregisters after content consu
   assert.equal(record.removed, false);
   await listeners.content({ type: 'injected', registration: 'request' }, { tab: { id: 5 } });
   assert.equal(record.removed, true);
+});
+
+test('early injection registers valid match patterns and delivers payload on IPv6 literal origins', async () => {
+  const { listeners, registrations } = extension();
+  await listeners.onHeadersReceived({ tabId: 7, requestId: 'req-ipv6', type: 'main_frame',
+    statusCode: 200, url: 'http://[::1]:8080/app?x=1' });
+  assert.equal(registrations.length, 1);
+  const record = registrations[0];
+  assert.equal(record.options.runAt, 'document_start');
+  const matchCtx = { location: { href: 'http://[::1]:8080/app?x=1#section' } };
+  vm.runInNewContext(record.options.js[0].code, matchCtx);
+  assert.equal(matchCtx.viaEarlyPayload.xhrToken, 'secret-token');
+  const otherCtx = { location: { href: 'http://[::2]:8080/app?x=1' } };
+  vm.runInNewContext(record.options.js[0].code, otherCtx);
+  assert.equal(otherCtx.viaEarlyPayload, undefined);
 });
 
 test('filter decisions cancel requests and native page attribution survives navigation', async () => {

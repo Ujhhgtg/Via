@@ -62,7 +62,7 @@ object ExtensionPermissions {
     /** The site of a match pattern, or null when it covers every site. */
     internal fun host(origin: String): String? {
         if (origin in allSites) return null
-        val host = origin.substringAfter("://", origin).substringBefore('/').substringBefore(':')
+        val host = dev.ujhhgtg.via.common.IpAddress.extractHost(origin, lowercase = false).orEmpty()
         if (host.isEmpty() || host == "*") return null
         return host.removePrefix("*.")
     }

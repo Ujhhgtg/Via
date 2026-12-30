@@ -29,14 +29,14 @@ object HomeFavoriteIcons {
     /** w3.m: the icon cache directory under filesDir/icon. */
     fun directory(context: Context): File = File(context.filesDir, "icon").apply { mkdirs() }
 
-    /** w3.r: the icon key; http(s) keeps the authority, everything else md5-hashes the lowercase url. */
+    /** w3.r: http(s) keeps safe domain/IPv4 authorities verbatim and MD5-hashes authorities with unsafe filename/CSS chars (ports, IPv6, zone IDs). */
     fun key(url: String?): String {
         if (url.isNullOrEmpty()) return "untitled"
         if (url.startsWith("http://", true) || url.startsWith("https://", true)) {
-            val start = url.indexOf("://") + 3
-            val slash = url.indexOf('/', start)
-            val end = if (slash >= 0) slash else url.indexOf('?', start).takeIf { it >= 0 } ?: url.length
-            if (end > start) return url.substring(start, end).lowercase(Locale.ROOT)
+            val authority = dev.ujhhgtg.via.common.IpAddress.extractAuthority(url, lowercase = true)
+            if (!authority.isNullOrEmpty()) {
+                return if (authority.any { it in ":[]%@" }) HomeDesign.md5(authority) else authority
+            }
         }
         return HomeDesign.md5(url.lowercase(Locale.ROOT))
     }
@@ -77,10 +77,8 @@ object HomeFavoriteIcons {
     /** w3.q: the stored icon, else the letter tile colored by the favorite url hash. */
     fun loadOrTile(context: Context, url: String?, title: String?, size: Int, radius: Int): Bitmap {
         load(context, url, size, radius)?.let { return it }
-        // w3.q calls i0.f, then i0.b (which applies i0.f again) for an empty title.
-        val host = dev.ujhhgtg.via.browser.DocumentPolicy.host(url.orEmpty())
         val letter = title?.takeIf { it.isNotEmpty() }?.let { String(Character.toChars(it.codePointAt(0))) }
-            ?: dev.ujhhgtg.via.browser.DocumentPolicy.navigationDomain(host)
+            ?: dev.ujhhgtg.via.browser.DocumentPolicy.navigationDomain(url.orEmpty())
         // b0.y/z uses +100 and exchanges the middle/last channels; r8's homepage palette differs.
         val hash = HomeDesign.md5(url.orEmpty())
         val red = hash.take(3).toInt(16) % 128 + 100

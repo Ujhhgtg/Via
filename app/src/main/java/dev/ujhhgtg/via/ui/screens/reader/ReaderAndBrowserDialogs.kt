@@ -257,10 +257,9 @@ object ReaderPageTools {
         (url.length > 6 && url.startsWith("http://", true) || url.length > 7 && url.startsWith("https://", true))
 
     fun historyQuery(url: String): String {
-        val separator = url.indexOf("://")
-        if (separator < 0) return ""
-        val host = url.substring(separator + 3).substringBefore('/').substringBefore(':')
-        if (host.isEmpty() || host.startsWith('[') || ':' in host || (host.count { it == '.' } == 3 && host.all { it == '.' || it in '0'..'9' })) return host
+        if ("://" !in url) return ""
+        val host = dev.ujhhgtg.via.common.IpAddress.extractHost(url).orEmpty()
+        if (host.isEmpty() || dev.ujhhgtg.via.common.IpAddress.isIpLiteral(host)) return host
         val last = host.lastIndexOf('.')
         val before = host.lastIndexOf('.', last - 1)
         if (last < 0 || before < 0) return host

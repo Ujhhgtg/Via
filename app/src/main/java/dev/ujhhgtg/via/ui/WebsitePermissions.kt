@@ -17,7 +17,7 @@ class WebsitePermissions(private val preferences: BrowserPreferences, private va
         CAMERA(WebFlags.CAMERA_ASK, SiteFlags.CAMERA_DECISION, SiteFlags.CAMERA_ASK),
         MICROPHONE(WebFlags.MICROPHONE_ASK, SiteFlags.MICROPHONE_DECISION, SiteFlags.MICROPHONE_ASK),
     }
-    fun domain(origin: String): String = origin.toUri().let { (it.host ?: "") + if (it.port < 0) "" else ":${it.port}" }
+    fun domain(origin: String): String = dev.ujhhgtg.via.browser.UrlResolver.siteKey(origin).orEmpty()
     fun mode(origin: String, kind: Kind): SitePermissionMode {
         val site = sites.get(domain(origin))?.takeIf { it.isEnabled }
         if (site != null) {

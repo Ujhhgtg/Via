@@ -112,11 +112,8 @@ data class UserScript(
                 if (slash > 0 && slash < sourceUrl.length) name = runCatching {
                     URLDecoder.decode(sourceUrl.substring(slash).replace(".user.js", ""), "UTF-8")
                 }.getOrDefault(sourceUrl.substring(slash).replace(".user.js", ""))
-                val scheme = sourceUrl.indexOf("://")
-                if (scheme >= 0) {
-                    val hostStart = scheme + 3
-                    val hostEnd = sourceUrl.indexOf('/', hostStart).let { if (it < 0) sourceUrl.length else it }
-                    namespace = sourceUrl.substring(hostStart, hostEnd)
+                dev.ujhhgtg.via.common.IpAddress.extractAuthority(sourceUrl, lowercase = false)?.let {
+                    namespace = it
                 }
             }
             val fields = linkedMapOf<String, MutableList<String>>()
@@ -164,7 +161,10 @@ data class UserScript(
 
         private fun resolveResource(value: String, sourceUrl: String?): String? {
             if (value.length > 5 && value.startsWith("data:", true)) return value
-            return runCatching { URL(sourceUrl?.let(::URL), value).toURI().toString() }.getOrNull()
+            val normalizedSource = sourceUrl?.let(dev.ujhhgtg.via.common.IpAddress::encodeIpv6ZoneIdInUrl)
+            val normalizedValue = dev.ujhhgtg.via.common.IpAddress.encodeIpv6ZoneIdInUrl(value)
+            val resolved = runCatching { URL(normalizedSource?.let(::URL), normalizedValue) }.getOrNull() ?: return null
+            return runCatching { resolved.toURI().toString() }.getOrElse { resolved.toExternalForm() }
         }
 
         fun stableId(namespace: String, name: String): String = md5(namespace + name)

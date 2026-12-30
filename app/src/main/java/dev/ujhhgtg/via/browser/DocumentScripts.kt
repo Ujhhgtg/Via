@@ -54,17 +54,12 @@ internal class DocumentScripts(private val context: Context) {
 
 /** r9.k's bundled defaults; the excluded Firebase remote configuration is not consulted. */
 internal object DocumentPolicy {
-    fun authority(url: String): String {
-        val separator = url.indexOf("://")
-        if (separator < 0) return ""
-        return url.substring(separator + 3).substringBefore('/')
-    }
-    fun host(url: String) = authority(url).substringBefore(':')
+    fun authority(url: String): String = dev.ujhhgtg.via.common.IpAddress.extractAuthority(url).orEmpty()
+    fun host(url: String): String = dev.ujhhgtg.via.common.IpAddress.extractHost(url).orEmpty()
     /** i6.i0.b/f/o: original base-domain comparison for page redirection. */
     fun navigationDomain(url: String): String {
         val host = host(url)
-        if (host.isEmpty() || host.startsWith('[') || ':' in host ||
-            host.count { it == '.' } == 3 && host.all { it in '0'..'9' || it == '.' }) return host
+        if (host.isEmpty() || dev.ujhhgtg.via.common.IpAddress.isIpLiteral(host)) return host
         val last = host.lastIndexOf('.')
         if (last < 0) return host
         val previous = host.lastIndexOf('.', last - 1)

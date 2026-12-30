@@ -50,8 +50,8 @@ object LocalNetworkAccess {
             return isLocalIpv6Literal(normalized)
         }
 
-        // Strict dotted-quad IPv4 literal (no leading zeros like 010).
-        parseStrictIpv4(normalized)?.let { octets ->
+        // IPv4 literal (strict and WHATWG abbreviated/octal/hex forms browsers resolve before connecting).
+        IpAddress.parseWhatwgIpv4(normalized)?.let { octets ->
             return isLocalIpv4Octets(octets)
         }
 
@@ -74,7 +74,7 @@ object LocalNetworkAccess {
         if (rawHost == null) { completed(false); return }
         if (isKnownLocalUrl(context, url)) { completed(true); return }
         val normalized = rawHost.removeSurrounding("[", "]").substringBefore('%').trimEnd('.').lowercase(Locale.ROOT)
-        if (numericAddress(normalized) != null || parseStrictIpv4(normalized) != null || ':' in normalized ||
+        if (numericAddress(normalized) != null || IpAddress.parseWhatwgIpv4(normalized) != null || ':' in normalized ||
             normalized == "localhost" || normalized.endsWith(".localhost")
         ) {
             completed(false)
@@ -125,93 +125,24 @@ object LocalNetworkAccess {
     internal fun extractHttpHost(url: String?): String? {
         if (url.isNullOrBlank()) return null
         val trimmed = url.trim()
-        val afterScheme = when {
-            trimmed.startsWith("http://", ignoreCase = true) -> trimmed.substring(7)
-            trimmed.startsWith("https://", ignoreCase = true) -> trimmed.substring(8)
-            else -> return null
+        if (!trimmed.startsWith("http://", ignoreCase = true) && !trimmed.startsWith("https://", ignoreCase = true)) {
+            return null
         }
-        if (afterScheme.isEmpty()) return null
-        var authorityEnd = afterScheme.length
-        for (i in afterScheme.indices) {
-            val c = afterScheme[i]
-            if (c == '/' || c == '?' || c == '#') {
-                authorityEnd = i
-                break
-            }
-        }
-        val authority = afterScheme.substring(0, authorityEnd)
-        val hostPort = authority.substringAfterLast('@')
-        if (hostPort.isEmpty()) return null
-        return if (hostPort.startsWith('[')) {
-            val close = hostPort.indexOf(']')
-            if (close < 0) null else hostPort.substring(0, close + 1)
-        } else {
-            hostPort.substringBefore(':').takeIf(String::isNotEmpty)
-        }
-    }
-
-    private fun parseStrictIpv4(host: String): IntArray? {
-        val parts = host.split('.')
-        if (parts.size != 4) return null
-        val octets = IntArray(4)
-        for (i in 0 until 4) {
-            val part = parts[i]
-            if (part.isEmpty() || part.length > 3) return null
-            if (part.length > 1 && part[0] == '0') return null
-            var value = 0
-            for (ch in part) {
-                if (ch !in '0'..'9') return null
-                value = value * 10 + (ch - '0')
-            }
-            if (value > 255) return null
-            octets[i] = value
-        }
-        return octets
+        return IpAddress.extractHost(trimmed, lowercase = false)
     }
 
     private fun isLocalIpv4Octets(o: IntArray): Boolean {
         val a = o[0]
-        val b = o[1]
-        // Loopback 127.0.0.0/8 and unspecified 0.0.0.0 never cross LNP boundaries.
-        if (a == 127 || (a == 0 && b == 0 && o[2] == 0 && o[3] == 0)) return false
-        return a == 10 || // 10.0.0.0/8 (RFC 1918)
-            (a == 172 && b in 16..31) || // 172.16.0.0/12 (RFC 1918)
-            (a == 192 && b == 168) || // 192.168.0.0/16 (RFC 1918)
-            (a == 169 && b == 254) || // 169.254.0.0/16 (RFC 3927 link-local)
-            (a in 224..239) // 224.0.0.0/4 (multicast)
+        // Loopback 127.0.0.0/8 and unspecified 0.0.0.0/8 never cross LNP boundaries.
+        if (a == 127 || a == 0) return false
+        return IpAddress.isRfc1918OrLinkLocalIpv4(o) || a in 224..239 // 224.0.0.0/4 (multicast)
     }
 
     private fun isLocalIpv6Literal(raw: String): Boolean {
-        val addr = raw.substringBefore('%').lowercase(Locale.ROOT)
-        if (addr.isEmpty()) return false
-
-        // Handle IPv4-mapped IPv6 (`::ffff:192.168.1.1`).
-        if (addr.startsWith("::ffff:")) {
-            val tail = addr.substring(7)
-            parseStrictIpv4(tail)?.let { return isLocalIpv4Octets(it) }
-        }
-
-        // Strict IPv6 hextet validation (mirrors 7.7.0 `sj3.s`).
-        if ((addr.startsWith(':') && !addr.startsWith("::")) || (addr.endsWith(':') && !addr.endsWith("::"))) {
-            return false
-        }
-        val firstDouble = addr.indexOf("::")
-        if (firstDouble >= 0 && firstDouble != addr.lastIndexOf("::")) return false
-        val groups = addr.split(':').filter(String::isNotEmpty)
-        if (firstDouble >= 0) {
-            if (groups.size >= 8) return false
-        } else if (groups.size != 8) {
-            return false
-        }
-        for (group in groups) {
-            if (group.length > 4) return false
-            for (ch in group) {
-                if (ch !in '0'..'9' && ch !in 'a'..'f') return false
-            }
-        }
-        val firstGroup = addr.substringBefore(':')
-        if (firstGroup.length != 4) return false
-        val firstHextet = firstGroup.toIntOrNull(16) ?: return false
+        val bytes = IpAddress.parseIpv6Bytes(raw) ?: return false
+        // Handle all IPv4-mapped IPv6 encodings (dotted-quad, hex-canonicalized, and expanded).
+        IpAddress.ipv4MappedOctets(bytes)?.let { return isLocalIpv4Octets(it) }
+        val firstHextet = ((bytes[0].toInt() and 0xff) shl 8) or (bytes[1].toInt() and 0xff)
         return firstHextet in 0xfc00..0xfdff || // fc00::/7 ULA (RFC 4193)
             firstHextet in 0xfe80..0xfebf || // fe80::/10 link-local
             firstHextet in 0xff00..0xffff // ff00::/8 multicast

@@ -13,16 +13,10 @@ object CustomTabToolbar {
     const val COPY_DECODED = "copy_decoded"
     const val OPEN_IN_BROWSER = "open_in_browser"
 
-    /** i6.i0.f: the authority between "://" and the next '/', without a port. */
+    /** Extracts the host between "://" and the authority end, without userinfo or port, preserving IPv6 literals. */
     fun hostOf(url: String?): String {
-        if (url == null) return ""
-        val scheme = url.indexOf("://")
-        if (scheme == -1) return ""
-        val start = scheme + 3
-        val end = url.indexOf('/', start).let { if (it == -1) url.length else it }
-        val authority = url.substring(start, end)
-        val colon = authority.indexOf(':')
-        return if (colon != -1) authority.substring(0, colon) else authority
+        if (url == null || "://" !in url) return ""
+        return dev.ujhhgtg.via.common.IpAddress.extractHost(url, lowercase = false).orEmpty()
     }
 
     /** r9.k.e with its built-in "wls" fallback (v.qq.com, film.qq.com). */

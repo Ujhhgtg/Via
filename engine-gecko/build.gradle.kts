@@ -17,10 +17,15 @@ android {
         sourceCompatibility = JavaVersion.VERSION_21
         targetCompatibility = JavaVersion.VERSION_21
     }
+
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+    }
 }
 
 dependencies {
     api(project(":engine-api"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.geckoview.arm64)
+    testImplementation(libs.junit)
 }
