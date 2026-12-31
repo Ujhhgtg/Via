@@ -336,7 +336,7 @@ fun ViaBrowserMenuSheet(
                         .padding(horizontal = 2.dp)
                         .size(4.dp)
                         .clip(CircleShape)
-                        .background(if (i == pagerState.currentPage) ViaTheme.colors.disabledText else Color(0x40808080)),
+                        .background(if (i == pagerState.currentPage) ViaTheme.colors.disabledText else ViaTheme.colors.controlStroke),
                 )
             }
         }

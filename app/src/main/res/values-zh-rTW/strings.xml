@@ -1101,4 +1101,7 @@
     <string name="script_deleted">已刪除指令碼</string>
     <string name="font_deleted">已刪除字型</string>
     <string name="skin_deleted">已刪除面板</string>
+    <string name="dynamic_wallpaper_color">動態桌布取色</string>
+    <string name="dynamic_wallpaper_color_description">依據系統桌布擷取主題配色</string>
+    <string name="dynamic_wallpaper_color_unsupported">需要 Android 12 及以上系統</string>
 </resources>

@@ -26,7 +26,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -130,7 +129,7 @@ fun BoxScope.ViaFastScrollBar(listState: LazyListState, modifier: Modifier = Mod
         contentAlignment = Alignment.CenterEnd,
     ) {
         Box(Modifier.fillMaxHeight().width(if (dragging) 6.dp else 5.dp).background(
-            if (dragging) ViaTheme.colors.accent else Color(0x80808080),
+            if (dragging) ViaTheme.colors.accent else ViaTheme.colors.disabledText,
             RoundedCornerShape(topStart = 999.dp, bottomStart = 999.dp),
         ))
     }

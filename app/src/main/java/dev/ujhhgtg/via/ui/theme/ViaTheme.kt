@@ -1,13 +1,19 @@
 package dev.ujhhgtg.via.ui.theme
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.ContextWrapper
 import android.graphics.Typeface
+import android.os.Build
 import androidx.compose.foundation.IndicationNodeFactory
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.material.ripple.RippleAlpha
 import androidx.compose.material.ripple.createRippleModifierNode
+import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
@@ -15,10 +21,13 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorProducer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -28,6 +37,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.ujhhgtg.via.data.BrowserPreferences
 import dev.ujhhgtg.via.ui.ViaActivity
+
+val dynamicColorSupported: Boolean
+    get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
 @Immutable
 data class ViaColors(
@@ -49,6 +61,7 @@ data class ViaColors(
     val warning: Color,
     val popupScrim: Color,
     val toastBackground: Color,
+    val toastAction: Color,
     val dialogButton: Color,
     val pillBackground: Color,
     val progressStart: Color,
@@ -74,6 +87,7 @@ val LightViaColors = ViaColors(
     warning = Color(0xFFD64146),
     popupScrim = Color(0x70808080),
     toastBackground = Color(0xCC1E1E1E),
+    toastAction = Color(0xFF6F8DE1),
     dialogButton = Color(0xFF6F8DE1),
     pillBackground = Color(0x10000000),
     progressStart = Color(0xFF59C2E5),
@@ -99,6 +113,7 @@ val DarkViaColors = ViaColors(
     warning = Color(0xFFD64146),
     popupScrim = Color(0x70808080),
     toastBackground = Color(0xCC1E1E1E),
+    toastAction = Color(0xFF617AC1),
     dialogButton = Color(0xFF6F8DE1),
     pillBackground = Color(0x22FFFFFF),
     progressStart = Color(0xFF59C2E5),
@@ -216,17 +231,21 @@ object ViaTheme {
 class ViaThemeState(context: Context, initialDark: Boolean? = null) {
     private val appContext = context.applicationContext
     var isDark by mutableStateOf(initialDark ?: BrowserPreferences(appContext).isNightMode)
+    var dynamicColor by mutableStateOf(BrowserPreferences(appContext).dynamicColor)
     var fontFamily by mutableStateOf(loadFontFamily(appContext))
     var skinVersion by mutableIntStateOf(0)
     var backgroundVersion by mutableIntStateOf(0)
+    var themeVersion by mutableIntStateOf(0)
     var disablePredictiveBack by mutableStateOf(BrowserPreferences(appContext).disablePredictiveBack)
 
     fun refresh(context: Context = appContext, forcedDark: Boolean? = null) {
         val prefs = BrowserPreferences(context)
         isDark = forcedDark ?: prefs.isNightMode
+        dynamicColor = prefs.dynamicColor
         fontFamily = loadFontFamily(context)
         disablePredictiveBack = prefs.disablePredictiveBack
         backgroundVersion++
+        themeVersion++
     }
 
     fun notifySkinChanged() {
@@ -266,7 +285,46 @@ private data class ViaRipple(val color: Color, val bounded: Boolean) : Indicatio
 fun viaRipple(bounded: Boolean = true, color: Color = ViaTheme.colors.ripple): IndicationNodeFactory =
     ViaRipple(color, bounded)
 
-fun viaColors(darkTheme: Boolean): ViaColors = if (darkTheme) DarkViaColors else LightViaColors
+private fun staticViaColors(darkTheme: Boolean): ViaColors = if (darkTheme) DarkViaColors else LightViaColors
+
+@SuppressLint("NewApi")
+private fun resolveDynamicColorScheme(context: Context, darkTheme: Boolean, dynamicColor: Boolean): ColorScheme? {
+    if (!dynamicColor || !dynamicColorSupported) return null
+    return if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+}
+
+private fun viaColorsFromScheme(scheme: ColorScheme, darkTheme: Boolean): ViaColors = ViaColors(
+    background = scheme.background,
+    surface = scheme.surfaceContainer.copy(alpha = if (darkTheme) 0.80f else 0.92f),
+    dialog = scheme.surfaceContainerHigh,
+    overlay = scheme.surfaceContainerHighest.copy(alpha = 0.25f),
+    accent = scheme.primary,
+    accentPressed = lerp(scheme.primary, scheme.scrim, if (darkTheme) 0.22f else 0.16f),
+    accentText = scheme.onPrimary,
+    subtle = scheme.onSurfaceVariant,
+    primaryText = scheme.onSurface,
+    secondaryText = scheme.onSurfaceVariant,
+    disabledText = scheme.onSurface.copy(alpha = 0.38f),
+    overlayText = if (darkTheme) scheme.onSurface else scheme.inverseOnSurface,
+    controlStroke = scheme.outlineVariant,
+    ripple = scheme.onSurface.copy(alpha = 0.14f),
+    highlight = scheme.secondaryContainer.copy(alpha = 0.65f),
+    warning = scheme.error,
+    popupScrim = scheme.scrim.copy(alpha = 0.32f),
+    toastBackground = (if (darkTheme) scheme.surfaceContainerHighest else scheme.inverseSurface).copy(alpha = 0.85f),
+    toastAction = if (darkTheme) scheme.primary else scheme.inversePrimary,
+    dialogButton = scheme.primary,
+    pillBackground = scheme.onSurface.copy(alpha = if (darkTheme) 0.12f else 0.08f),
+    progressStart = scheme.primary,
+    progressEnd = scheme.tertiary,
+)
+
+fun Context.viaColors(darkTheme: Boolean): ViaColors {
+    val dynamic = BrowserPreferences(this).dynamicColor
+    return resolveDynamicColorScheme(this, darkTheme, dynamic)
+        ?.let { viaColorsFromScheme(it, darkTheme) }
+        ?: staticViaColors(darkTheme)
+}
 
 fun Context.viaColors(): ViaColors {
     val isDark = generateSequence(this) { (it as? ContextWrapper)?.baseContext }
@@ -281,15 +339,30 @@ fun Context.viaColors(): ViaColors {
 fun ViaTheme(
     darkTheme: Boolean,
     fontFamily: FontFamily = FontFamily.Default,
+    dynamicColor: Boolean = false,
+    themeVersion: Int = 0,
     content: @Composable () -> Unit,
 ) {
-    val colors = if (darkTheme) DarkViaColors else LightViaColors
-    val typography = ViaTypography.from(fontFamily)
-    CompositionLocalProvider(
-        LocalViaColors provides colors,
-        LocalViaTypography provides typography,
-        LocalViaDarkTheme provides darkTheme,
-        LocalViaContentColor provides colors.primaryText,
-        LocalIndication provides viaRipple(color = colors.ripple),
-    ) { content() }
+    val context = LocalContext.current
+    val colorScheme = remember(context, darkTheme, dynamicColor, themeVersion) {
+        resolveDynamicColorScheme(context, darkTheme, dynamicColor)
+    }
+    val colors = remember(colorScheme, darkTheme) {
+        colorScheme?.let { viaColorsFromScheme(it, darkTheme) } ?: staticViaColors(darkTheme)
+    }
+    val typography = remember(fontFamily) { ViaTypography.from(fontFamily) }
+    val provideLocals: @Composable () -> Unit = {
+        CompositionLocalProvider(
+            LocalViaColors provides colors,
+            LocalViaTypography provides typography,
+            LocalViaDarkTheme provides darkTheme,
+            LocalViaContentColor provides colors.primaryText,
+            LocalIndication provides viaRipple(color = colors.ripple),
+        ) { content() }
+    }
+    if (colorScheme != null) {
+        MaterialTheme(colorScheme = colorScheme) { provideLocals() }
+    } else {
+        provideLocals()
+    }
 }

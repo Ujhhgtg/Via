@@ -289,7 +289,7 @@ fun ViaToastHost(
                     ) {
                         ViaText(
                             text = message.actionText.uppercase(),
-                            color = ViaTheme.colors.accent,
+                            color = ViaTheme.colors.toastAction,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,

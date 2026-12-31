@@ -17,6 +17,7 @@ import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -82,13 +83,14 @@ fun BlockAdsSettingsScreen(onBack: () -> Unit) {
     val navigator = LocalNavigator.current
     val bridge = LocalViaBrowserBridge.current
     val preferences = remember(context) { BrowserPreferences(context) }
+    val settings by preferences.flow.collectAsState()
 
-    var adBlocking by remember { mutableStateOf(preferences.adBlocking) }
-    var builtInFilters by remember { mutableStateOf(preferences.appFlags and AppFlags.BUILTIN_FILTERS != 0) }
+    val adBlocking = settings.webFlags and WebFlags.AD_BLOCKING != 0L
+    val builtInFilters = settings.appFlags and AppFlags.BUILTIN_FILTERS != 0
     var expandContent by remember { mutableStateOf(BuiltinExpandScript.enabled(context)) }
 
-    val savedData = remember(adBlocking) {
-        val bytes = preferences.savedDataKiB * 1024.0
+    val savedData = remember(settings.savedDataKiB) {
+        val bytes = settings.savedDataKiB * 1024.0
         val (amount, unit) = when {
             bytes >= 858993459.2 -> bytes / 1073741824.0 to "GB"
             bytes >= 838860.8 -> bytes / 1048576.0 to "MB"
@@ -104,14 +106,13 @@ fun BlockAdsSettingsScreen(onBack: () -> Unit) {
                 ViaSettingsToggleRow(
                     title = stringResource(R.string.block_ads),
                     summary = if (adBlocking) {
-                        pluralStringResource(R.plurals.adblock_info, preferences.adBlockedTimes, preferences.adBlockedTimes, savedData)
+                        pluralStringResource(R.plurals.adblock_info, settings.adBlockedTimes, settings.adBlockedTimes, savedData)
                     } else {
                         stringResource(R.string.disable)
                     },
                     checked = adBlocking,
                     onClick = {
-                        adBlocking = !adBlocking
-                        preferences.adBlocking = adBlocking
+                        preferences.adBlocking = !adBlocking
                         bridge.reloadPreferences()
                     },
                 )
@@ -123,7 +124,6 @@ fun BlockAdsSettingsScreen(onBack: () -> Unit) {
                     checked = builtInFilters,
                     disabled = !adBlocking,
                     onClick = {
-                        builtInFilters = !builtInFilters
                         preferences.appFlags = preferences.appFlags xor AppFlags.BUILTIN_FILTERS
                         bridge.reloadPreferences()
                     },
@@ -150,7 +150,7 @@ fun BlockAdsSettingsScreen(onBack: () -> Unit) {
                     title = stringResource(R.string.expand_web_content_automatically),
                     summary = stringResource(R.string.expand_web_content_automatically_description),
                     checked = expandContent,
-                    disabled = !adBlocking || preferences.webFlags and WebFlags.DISABLE_SCRIPTS != 0L,
+                    disabled = !adBlocking || settings.webFlags and WebFlags.DISABLE_SCRIPTS != 0L,
                     onClick = {
                         expandContent = !expandContent
                         BuiltinExpandScript.setEnabled(context, expandContent)

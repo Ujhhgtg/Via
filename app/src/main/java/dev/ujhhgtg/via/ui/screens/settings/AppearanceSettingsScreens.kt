@@ -36,6 +36,7 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -85,6 +86,7 @@ import dev.ujhhgtg.via.common.GeneratedDocumentState
 import dev.ujhhgtg.via.common.StagedFileTrash
 import dev.ujhhgtg.via.common.applicationIoScope
 import dev.ujhhgtg.via.data.BrowserPreferences
+import dev.ujhhgtg.via.data.settings.AppFlags
 import dev.ujhhgtg.via.data.settings.FullScreenMode
 import dev.ujhhgtg.via.data.settings.ToolbarLayoutMode
 import dev.ujhhgtg.via.data.settings.UrlBoxMode
@@ -132,12 +134,13 @@ fun ToolbarSettingsScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val preferences = remember(context) { BrowserPreferences(context) }
     val behavior = remember(preferences) { BehaviorPreferences(preferences) }
+    val settings by preferences.flow.collectAsState()
 
-    var toolbarMode by remember { mutableStateOf(behavior.toolbarMode) }
-    var fullScreenMode by remember { mutableStateOf(preferences.fullScreenMode) }
-    var tabBarEnabled by remember { mutableStateOf(behavior.tabBarEnabled) }
-    var urlBoxMode by remember { mutableStateOf(preferences.urlBoxMode) }
-    var colorToolbars by remember { mutableStateOf(behavior.colorToolbars) }
+    val toolbarMode = settings.appUi ?: ToolbarLayoutMode.TRADITIONAL
+    val fullScreenMode = settings.fullScreenMode
+    val tabBarEnabled = settings.appFlags and AppFlags.TAB_BAR_ENABLED != 0
+    val urlBoxMode = settings.urlBoxMode
+    val colorToolbars = settings.appFlags and AppFlags.COLOR_TOOLBARS != 0
 
     var dialog by remember { mutableStateOf<String?>(null) }
 
@@ -205,7 +208,6 @@ fun ToolbarSettingsScreen(onBack: () -> Unit) {
                         if (enable && !toolbarMode.supportsTabBar) {
                             dialog = "tabbar_mode"
                         } else {
-                            tabBarEnabled = enable
                             behavior.tabBarEnabled = enable
                         }
                     },
@@ -224,8 +226,7 @@ fun ToolbarSettingsScreen(onBack: () -> Unit) {
                     summary = stringResource(R.string.color_mode_hint),
                     checked = colorToolbars,
                     onClick = {
-                        colorToolbars = !colorToolbars
-                        behavior.colorToolbars = colorToolbars
+                        behavior.colorToolbars = !colorToolbars
                     },
                 )
             }
@@ -240,7 +241,6 @@ fun ToolbarSettingsScreen(onBack: () -> Unit) {
             selectedSingleChoice = toolbarChoices.indexOf(toolbarMode).coerceAtLeast(0),
             onSingleChoiceSelect = { idx ->
                 val chosen = toolbarChoices.getOrNull(idx) ?: return@ViaAlertDialog
-                toolbarMode = chosen
                 behavior.toolbarMode = chosen
             },
         )
@@ -252,8 +252,6 @@ fun ToolbarSettingsScreen(onBack: () -> Unit) {
             selectedSingleChoice = -1,
             onSingleChoiceSelect = { idx ->
                 val chosen = if (idx == 0) ToolbarLayoutMode.SIMPLE_TOP else ToolbarLayoutMode.SIMPLE_BOTTOM
-                toolbarMode = chosen
-                tabBarEnabled = true
                 behavior.toolbarMode = chosen
                 behavior.tabBarEnabled = true
             },
@@ -265,7 +263,6 @@ fun ToolbarSettingsScreen(onBack: () -> Unit) {
             selectedSingleChoice = urlBoxChoices.indexOf(urlBoxMode).coerceAtLeast(0),
             onSingleChoiceSelect = { idx ->
                 val chosen = urlBoxChoices.getOrNull(idx) ?: return@ViaAlertDialog
-                urlBoxMode = chosen
                 preferences.urlBoxMode = chosen
             },
         )
@@ -291,7 +288,6 @@ fun ToolbarSettingsScreen(onBack: () -> Unit) {
                                 .padding(4.dp)
                                 .clip(RoundedCornerShape(ViaDimensions.CornerRadius))
                                 .clickable {
-                                    fullScreenMode = mode
                                     preferences.fullScreenMode = mode
                                     dialog = null
                                 }
@@ -377,24 +373,25 @@ private fun ViaToolbarPreviewCard(
                 .clip(surfaceShape)
                 .border(2.dp, ViaTheme.colors.controlStroke, surfaceShape),
         ) {
+            val pageFill = ViaTheme.colors.pillBackground
             when (mode) {
                 ToolbarLayoutMode.TRADITIONAL -> {
                     PreviewAddressRow(addressText, mode = ToolbarLayoutMode.TRADITIONAL)
-                    Box(modifier = Modifier.fillMaxWidth().weight(1f).background(Color(0x18808080), pageShape))
+                    Box(modifier = Modifier.fillMaxWidth().weight(1f).background(pageFill, pageShape))
                     PreviewNavRow(embeddedAddress = null, mode = ToolbarLayoutMode.TRADITIONAL)
                 }
                 ToolbarLayoutMode.SIMPLE_TOP -> {
                     PreviewNavRow(embeddedAddress = addressText, mode = ToolbarLayoutMode.SIMPLE_TOP)
                     if (showTabs) PreviewTabStripRow()
-                    Box(modifier = Modifier.fillMaxWidth().weight(1f).background(Color(0x18808080), pageShape))
+                    Box(modifier = Modifier.fillMaxWidth().weight(1f).background(pageFill, pageShape))
                 }
                 ToolbarLayoutMode.SIMPLE_BOTTOM -> {
-                    Box(modifier = Modifier.fillMaxWidth().weight(1f).background(Color(0x18808080), pageShape))
+                    Box(modifier = Modifier.fillMaxWidth().weight(1f).background(pageFill, pageShape))
                     if (showTabs) PreviewTabStripRow()
                     PreviewNavRow(embeddedAddress = addressText, mode = ToolbarLayoutMode.SIMPLE_BOTTOM)
                 }
                 ToolbarLayoutMode.TWO_ROW_BOTTOM, ToolbarLayoutMode.CUSTOM_TAB -> {
-                    Box(modifier = Modifier.fillMaxWidth().weight(1f).background(Color(0x18808080), pageShape))
+                    Box(modifier = Modifier.fillMaxWidth().weight(1f).background(pageFill, pageShape))
                     PreviewAddressRow(addressText, mode = ToolbarLayoutMode.TWO_ROW_BOTTOM)
                     PreviewNavRow(embeddedAddress = null, mode = ToolbarLayoutMode.TWO_ROW_BOTTOM)
                 }
@@ -601,8 +598,9 @@ fun NightModeSettingsScreen(onBack: () -> Unit) {
     val preferences = remember(context) {
         BrowserPreferences(context).also(GeneratedDocumentState::initialize)
     }
-    var forceDark by remember { mutableStateOf(preferences.forceDarkPages) }
-    var disableDimming by remember { mutableStateOf(preferences.disableHomeBackgroundDimming) }
+    val settings by preferences.flow.collectAsState()
+    val forceDark = settings.forceDarkPages
+    val disableDimming = settings.disableHomeBackgroundDimming
     var showFilterDialog by remember { mutableStateOf(false) }
     val supportsAlgorithmic = remember { Engines.backend.capabilities.algorithmicDarkening }
 
@@ -621,8 +619,7 @@ fun NightModeSettingsScreen(onBack: () -> Unit) {
                         summary = stringResource(R.string.force_dark_mode_for_web_contents_description),
                         checked = forceDark,
                         onClick = {
-                            forceDark = !forceDark
-                            preferences.forceDarkPages = forceDark
+                            preferences.forceDarkPages = !forceDark
                             GeneratedDocumentState.mark(GeneratedDocumentState.PAGE_SETTINGS)
                         },
                     )
@@ -634,8 +631,7 @@ fun NightModeSettingsScreen(onBack: () -> Unit) {
                     summary = stringResource(R.string.disable_home_background_dimming_description),
                     checked = disableDimming,
                     onClick = {
-                        disableDimming = !disableDimming
-                        preferences.disableHomeBackgroundDimming = disableDimming
+                        preferences.disableHomeBackgroundDimming = !disableDimming
                         GeneratedDocumentState.mark(GeneratedDocumentState.HOME_STYLE or GeneratedDocumentState.PAGE_SETTINGS)
                     },
                 )
@@ -644,7 +640,7 @@ fun NightModeSettingsScreen(onBack: () -> Unit) {
     }
 
     if (showFilterDialog) {
-        var filterAlpha by remember { mutableFloatStateOf(preferences.nightFilter.toFloat()) }
+        var filterAlpha by remember { mutableFloatStateOf(settings.nightFilter.toFloat()) }
         val previewRes = if (LocalConfiguration.current.locales[0].country.equals("CN", true)) {
             R.string.night_filter_preview_china
         } else {
@@ -819,10 +815,11 @@ fun ReaderSettingsScreen(onBack: () -> Unit) {
     val preferences = remember(context) {
         BrowserPreferences(context).also(GeneratedDocumentState::initialize)
     }
+    val settings by preferences.flow.collectAsState()
 
-    var confirmation by remember { mutableStateOf(preferences.readerConfirmation) }
-    var themeColor by remember { mutableIntStateOf(preferences.readerThemeColor) }
-    var textSize by remember { mutableIntStateOf(preferences.readerTextSize) }
+    val confirmation = settings.appFlags and AppFlags.READER_CONFIRMATION != 0
+    val themeColor = settings.readerThemeColor
+    val textSize = settings.readerTextSize
 
     resultStore.Collect(NavResultKey.TextEdited(TextEditorTarget.READER_SETTINGS_CSS)) { css ->
         preferences.readerCustomCss = css
@@ -846,8 +843,7 @@ fun ReaderSettingsScreen(onBack: () -> Unit) {
                     ),
                     checked = confirmation,
                     onClick = {
-                        confirmation = !confirmation
-                        preferences.readerConfirmation = confirmation
+                        preferences.readerConfirmation = !confirmation
                     },
                 )
             }
@@ -856,7 +852,6 @@ fun ReaderSettingsScreen(onBack: () -> Unit) {
                 ViaReaderColorPalette(
                     selectedColor = themeColor,
                     onColorSelected = {
-                        themeColor = it
                         preferences.readerThemeColor = it
                         GeneratedDocumentState.mark(GeneratedDocumentState.BLANK_AND_PAGE_STATE)
                     },
@@ -873,7 +868,6 @@ fun ReaderSettingsScreen(onBack: () -> Unit) {
                     step = 1,
                     baseline = 17,
                     onValueCommitted = {
-                        textSize = it
                         preferences.readerTextSize = it
                         GeneratedDocumentState.mark(GeneratedDocumentState.BLANK_AND_PAGE_STATE)
                     },
@@ -886,7 +880,7 @@ fun ReaderSettingsScreen(onBack: () -> Unit) {
                         navigator.push(
                             ViaRoute.TextEditor(
                                 title = cssTitle,
-                                initialText = preferences.readerCustomCss.orEmpty(),
+                                initialText = settings.readerCustomCss.orEmpty(),
                                 target = TextEditorTarget.READER_SETTINGS_CSS,
                                 hint = cssTitle,
                                 monospace = true,
@@ -1082,10 +1076,11 @@ fun FontSettingsScreen(onBack: () -> Unit) {
     val themeState = LocalViaThemeState.current
     val scope = rememberCoroutineScope()
     val preferences = remember(context) { BrowserPreferences(context) }
+    val settings by preferences.flow.collectAsState()
     val repository = remember(preferences) { FontRepository(preferences.fontDirectory) }
 
     val fonts = remember { mutableStateListOf<FontEntry>() }
-    var selected by remember { mutableStateOf(preferences.uiFont) }
+    val selected = settings.uiFont
     val invalidFonts = remember { mutableStateListOf<String>() }
     val previews = remember { mutableMapOf<String, FontFamily>() }
     var actionTarget by remember { mutableStateOf<FontEntry?>(null) }
@@ -1094,7 +1089,6 @@ fun FontSettingsScreen(onBack: () -> Unit) {
     fun reload() {
         scope.launch {
             val loaded = withContext(Dispatchers.IO) { repository.list() }
-            selected = preferences.uiFont
             fonts.clear()
             fonts.addAll(loaded)
         }
@@ -1115,8 +1109,7 @@ fun FontSettingsScreen(onBack: () -> Unit) {
 
     fun selectFont(font: FontEntry) {
         if (font.name == selected || (font.name.isNotEmpty() && font.path in invalidFonts)) return
-        selected = font.name
-        preferences.uiFont = selected
+        preferences.uiFont = font.name
         themeState?.refresh(context)
     }
 
@@ -1219,7 +1212,6 @@ fun FontSettingsScreen(onBack: () -> Unit) {
                                             fonts.add(oldIndex.coerceIn(1, fonts.size), restoredEntry)
                                         }
                                         if (wasSelected) {
-                                            selected = restoredEntry.name
                                             preferences.uiFont = restoredEntry.name
                                             themeState?.refresh(context)
                                         }
@@ -1267,6 +1259,7 @@ fun SkinSettingsScreen(onBack: () -> Unit) {
     val toast = LocalViaToast.current
     val scope = rememberCoroutineScope()
     val preferences = remember(context) { BrowserPreferences(context) }
+    val settings by preferences.flow.collectAsState()
     val repository = remember(context) { SkinRepository(context) }
 
     val defaultTitle = stringResource(R.string.default_set)
@@ -1276,13 +1269,12 @@ fun SkinSettingsScreen(onBack: () -> Unit) {
             addAll(repository.list())
         }
     }
-    var selected by remember { mutableStateOf(preferences.skin) }
+    val selected = settings.skin
     var showRestartDialog by remember { mutableStateOf(false) }
     var screenActive by remember { mutableStateOf(true) }
     DisposableEffect(Unit) { onDispose { screenActive = false } }
 
     fun selectSkin(name: String) {
-        selected = name
         preferences.skin = name
         showRestartDialog = true
     }
@@ -1294,7 +1286,6 @@ fun SkinSettingsScreen(onBack: () -> Unit) {
         if (staged.isEmpty) return
         skins.remove(skin)
         if (wasSelected) {
-            selected = ""
             preferences.skin = ""
         }
         toast.show(
@@ -1313,7 +1304,6 @@ fun SkinSettingsScreen(onBack: () -> Unit) {
                             skins.add(oldIndex.coerceIn(1, skins.size), restoredEntry)
                         }
                         if (wasSelected) {
-                            selected = restoredEntry.name
                             preferences.skin = restoredEntry.name
                         }
                     }

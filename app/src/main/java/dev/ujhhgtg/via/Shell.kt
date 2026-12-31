@@ -73,6 +73,7 @@ open class Shell : ViaActivity(), ViaUiHost {
 
     override fun onResume() {
         super.onResume()
+        themeState.refresh(this, forcedDark = browser?.night() ?: displayedNight)
         browser?.onResume()
     }
 
@@ -104,6 +105,7 @@ open class Shell : ViaActivity(), ViaUiHost {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        themeState.refresh(this, forcedDark = browser?.night() ?: displayedNight)
         browser?.onConfigurationChanged(newConfig)
     }
 

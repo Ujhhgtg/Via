@@ -85,6 +85,7 @@ import dev.ujhhgtg.via.data.settings.SearchSuggestionSource
 import dev.ujhhgtg.via.data.settings.ShortcutSlot
 import dev.ujhhgtg.via.data.settings.UserAgentId
 import dev.ujhhgtg.via.data.settings.VideoGesture
+import dev.ujhhgtg.via.data.settings.WebFlags
 import dev.ujhhgtg.via.search.BuiltinSearchProviders
 import dev.ujhhgtg.via.search.SearchProvider
 import dev.ujhhgtg.via.search.SearchProviders
@@ -225,12 +226,13 @@ fun SearchProvidersScreen(onBack: () -> Unit) {
     val navigator = LocalNavigator.current
     val toast = LocalViaToast.current
     val preferences = remember(context) { BrowserPreferences(context) }
+    val settings by preferences.flow.collectAsState()
     val database = remember(context) { BrowserDatabase.shared(context) }
     val settingsRepo = remember(database) { SettingsDataRepository(database) }
 
     var values by remember { mutableStateOf(emptyList<SearchProvider>()) }
     var shortcuts by remember { mutableStateOf(emptyMap<SearchProviderId, String>()) }
-    var selectedProvider by remember { mutableStateOf(preferences.searchProvider) }
+    val selectedProvider = settings.searchProvider
     var actionTarget by remember { mutableStateOf<SearchProvider?>(null) }
 
     LaunchedEffect(settingsRepo, preferences) {
@@ -238,13 +240,12 @@ fun SearchProvidersScreen(onBack: () -> Unit) {
             settingsRepo.observe(SettingsData.SEARCH_ENGINE),
             preferences.flow.map { it.searchProvider to it.searchShortcuts }.distinctUntilChanged(),
         ) { _, _ -> Unit }.collectLatest {
-            val (loadedValues, loadedShortcuts, loadedSelected) = withContext(Dispatchers.IO) {
+            val (loadedValues, loadedShortcuts) = withContext(Dispatchers.IO) {
                 val providers = SearchProviders(context, preferences, database)
-                Triple(providers.list(), providers.shortcuts(), preferences.searchProvider)
+                providers.list() to providers.shortcuts()
             }
             values = loadedValues
             shortcuts = loadedShortcuts
-            selectedProvider = loadedSelected
         }
     }
 
@@ -270,7 +271,6 @@ fun SearchProvidersScreen(onBack: () -> Unit) {
                     checked = provider.id == selectedProvider,
                     onClick = {
                         SearchProviders(context, preferences, database).selectDefault(provider.id)
-                        selectedProvider = provider.id
                     },
                     onLongClick = {
                         if (provider.id is SearchProviderId.Builtin) {
@@ -517,15 +517,14 @@ fun SearchProviderEditorScreen(
 fun SearchToolbarSettingsScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val preferences = remember(context) { BrowserPreferences(context) }
+    val settings by preferences.flow.collectAsState()
     val density = LocalDensity.current
 
-    var enabled by remember { mutableStateOf(preferences.appFlags and AppFlags.DISABLE_SEARCH_TOOLBAR == 0) }
-    val excluded = remember {
-        mutableStateListOf<SearchProviderId>().apply { addAll(preferences.searchToolBarDisabled) }
-    }
+    val enabled = settings.appFlags and AppFlags.DISABLE_SEARCH_TOOLBAR == 0
+    val excluded = settings.searchToolBarDisabled
     val engines = remember {
         mutableStateListOf<SearchProvider>().apply {
-            val order = preferences.searchToolBarOrder
+            val order = settings.searchToolBarOrder
             addAll(
                 SearchProviders(context, preferences, BrowserDatabase.shared(context)).list()
                     .sortedBy { order.indexOf(it.id).takeIf { i -> i >= 0 } ?: Int.MAX_VALUE },
@@ -541,9 +540,9 @@ fun SearchToolbarSettingsScreen(onBack: () -> Unit) {
         preferences.searchToolBarOrder = engines.map { it.id }
     }
 
-    fun persistExcluded() {
+    fun persistExcluded(nextExcluded: Set<SearchProviderId>) {
         preferences.searchToolBarDisabled = engines
-            .filter { it.id != preferences.searchProvider && it.id in excluded }
+            .filter { it.id != settings.searchProvider && it.id in nextExcluded }
             .mapTo(LinkedHashSet()) { it.id }
     }
 
@@ -554,14 +553,13 @@ fun SearchToolbarSettingsScreen(onBack: () -> Unit) {
                     title = stringResource(R.string.enable_search_toobar),
                     checked = enabled,
                     onClick = {
-                        enabled = !enabled
                         preferences.appFlags = preferences.appFlags xor AppFlags.DISABLE_SEARCH_TOOLBAR
                     },
                 )
             }
             item(key = "heading") { ViaSettingsHeading(stringResource(R.string.search_engines)) }
             itemsIndexed(engines, key = { _, p -> p.id.serialized }) { index, provider ->
-                val isDefault = provider.id == preferences.searchProvider
+                val isDefault = provider.id == settings.searchProvider
                 val isChecked = isDefault || provider.id !in excluded
                 val isDragging = draggingIndex == index
 
@@ -571,8 +569,7 @@ fun SearchToolbarSettingsScreen(onBack: () -> Unit) {
                         .then(if (isDragging) Modifier.background(ViaTheme.colors.highlight) else Modifier)
                         .clickable(enabled = enabled) {
                             if (!isDefault) {
-                                if (isChecked) excluded.add(provider.id) else excluded.remove(provider.id)
-                                persistExcluded()
+                                persistExcluded(if (isChecked) excluded + provider.id else excluded - provider.id)
                             }
                         }
                         .padding(horizontal = 16.dp, vertical = 20.dp)
@@ -657,11 +654,13 @@ fun GesturesSettingsScreen(onBack: () -> Unit) {
     val resources = LocalResources.current
     val navigator = LocalNavigator.current
     val toast = LocalViaToast.current
-    val behavior = remember(context) { BehaviorPreferences(BrowserPreferences(context)) }
+    val preferences = remember(context) { BrowserPreferences(context) }
+    val behavior = remember(preferences) { BehaviorPreferences(preferences) }
+    val settings by preferences.flow.collectAsState()
 
-    var backForward by remember { mutableStateOf(behavior.backForwardGesture) }
-    var volumeScroll by remember { mutableStateOf(behavior.volumeScroll) }
-    var enabledVideoGestures by remember { mutableStateOf(behavior.videoGestures) }
+    val backForward = settings.appFlags and AppFlags.BACK_FORWARD_GESTURE != 0
+    val volumeScroll = settings.appFlags and AppFlags.VOLUME_SCROLL != 0
+    val enabledVideoGestures = settings.videoGestures
     var showVideoGesturesDialog by remember { mutableStateOf(false) }
     var swipeOffsetX by remember { mutableFloatStateOf(0f) }
 
@@ -676,8 +675,7 @@ fun GesturesSettingsScreen(onBack: () -> Unit) {
                     title = stringResource(R.string.back_forward_gesture),
                     checked = backForward,
                     onClick = {
-                        backForward = !backForward
-                        behavior.backForwardGesture = backForward
+                        behavior.backForwardGesture = !backForward
                     },
                 )
             }
@@ -686,8 +684,7 @@ fun GesturesSettingsScreen(onBack: () -> Unit) {
                     title = stringResource(R.string.volume),
                     checked = volumeScroll,
                     onClick = {
-                        volumeScroll = !volumeScroll
-                        behavior.volumeScroll = volumeScroll
+                        behavior.volumeScroll = !volumeScroll
                     },
                 )
             }
@@ -792,11 +789,9 @@ fun GesturesSettingsScreen(onBack: () -> Unit) {
             positiveText = stringResource(android.R.string.ok),
             negativeText = stringResource(android.R.string.cancel),
             onPositiveClick = { selected, _ ->
-                val next = buildSet {
+                behavior.videoGestures = buildSet {
                     for (idx in selected) allGestures.getOrNull(idx)?.let(::add)
                 }
-                enabledVideoGestures = next
-                behavior.videoGestures = next
             },
         )
     }
@@ -1084,7 +1079,10 @@ fun MenuCustomizationScreen(onBack: () -> Unit) {
 @Composable
 fun ContextMenuSettingsScreen(onBack: () -> Unit) {
     val context = LocalContext.current
-    val behavior = remember(context) { BehaviorPreferences(BrowserPreferences(context)) }
+    val preferences = remember(context) { BrowserPreferences(context) }
+    val behavior = remember(preferences) { BehaviorPreferences(preferences) }
+    val settings by preferences.flow.collectAsState()
+    val hidden = settings.hiddenContextMenus ?: ContextMenuItem.DEFAULT_HIDDEN
     val entries = remember {
         listOf(
             ContextMenuItem.OPEN_IN_BACKGROUND to R.string.action_open_in_background,
@@ -1104,7 +1102,6 @@ fun ContextMenuSettingsScreen(onBack: () -> Unit) {
             ContextMenuItem.SHARE_LINK to R.string.action_share,
         )
     }
-    var tick by remember { mutableIntStateOf(0) }
     var showReset by remember { mutableStateOf(false) }
 
     ViaSettingsScaffold(
@@ -1116,13 +1113,12 @@ fun ContextMenuSettingsScreen(onBack: () -> Unit) {
     ) { bottomPadding ->
         LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = bottomPadding) {
             items(entries, key = { it.first.id }) { (item, labelRes) ->
-                val checked = remember(tick) { behavior.contextMenuVisible(item) }
+                val checked = item !in hidden
                 ViaSettingsToggleRow(
                     title = stringResource(labelRes),
                     checked = checked,
                     onClick = {
                         behavior.setContextMenuVisible(item, !checked)
-                        tick++
                     },
                 )
             }
@@ -1138,7 +1134,6 @@ fun ContextMenuSettingsScreen(onBack: () -> Unit) {
             negativeText = stringResource(android.R.string.cancel),
             onPositiveClick = { _, _ ->
                 behavior.resetContextMenus()
-                tick++
             },
         )
     }
@@ -1155,6 +1150,7 @@ fun UserAgentSettingsScreen(onBack: () -> Unit) {
     val navigator = LocalNavigator.current
     val toast = LocalViaToast.current
     val preferences = remember(context) { BrowserPreferences(context) }
+    val settings by preferences.flow.collectAsState()
     val database = remember(context) { BrowserDatabase.shared(context) }
     val settingsRepo = remember(database) { SettingsDataRepository(database) }
 
@@ -1175,20 +1171,18 @@ fun UserAgentSettingsScreen(onBack: () -> Unit) {
             UserAgentRow(UserAgentId.Custom(entry.id), entry.title.orEmpty(), entry.content)
         }
     }
-    var selected by remember { mutableStateOf(preferences.userAgentChoice) }
-    var duaChoice by remember { mutableStateOf(preferences.duaChoice) }
-    var uaReduction by remember { mutableStateOf(preferences.userAgentReduction) }
+    val selected = settings.userAgentChoice
+    val duaChoice = settings.desktopUserAgentChoice
+    val uaReduction = settings.webFlags and WebFlags.USER_AGENT_REDUCTION != 0L
     var showDesktopDialog by remember { mutableStateOf(false) }
     var actionTarget by remember { mutableStateOf<UserAgentRow?>(null) }
 
     fun select(item: UserAgentRow) {
-        selected = item.id
         preferences.userAgentChoice = item.id
         if (item.id !is UserAgentId.Builtin) preferences.userAgent = item.content.orEmpty()
     }
 
     fun selectDesktop(item: UserAgentRow) {
-        duaChoice = item.id
         preferences.duaChoice = item.id
         if (item.id !is UserAgentId.Builtin) preferences.duaString = item.content
     }
@@ -1236,8 +1230,7 @@ fun UserAgentSettingsScreen(onBack: () -> Unit) {
                     summary = stringResource(R.string.user_agent_reduction_description),
                     checked = uaReduction,
                     onClick = {
-                        uaReduction = !uaReduction
-                        preferences.userAgentReduction = uaReduction
+                        preferences.userAgentReduction = !uaReduction
                     },
                 )
             }

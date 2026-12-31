@@ -44,6 +44,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateSetOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -234,13 +235,15 @@ fun DownloadsScreen(onBack: () -> Unit) {
     var editing by remember { mutableStateOf(false) }
     val selectedIds = remember { mutableStateSetOf<Long>() }
     var menuAnchor by remember { mutableStateOf(IntOffset.Zero) }
-    var previewVersion by remember { mutableIntStateOf(0) }
-    val previews = remember(context) { DownloadPreviews(context) { previewVersion++ } }
+    val previewVersions = remember { mutableStateMapOf<Long, Int>() }
+    val previews = remember(context) {
+        DownloadPreviews(context) { id -> previewVersions[id] = (previewVersions[id] ?: 0) + 1 }
+    }
     DisposableEffect(previews) {
         previews.enabled = true
         onDispose { previews.close() }
     }
-    var refreshTick by remember { mutableIntStateOf(0) }
+    var allRecords by remember(coordinator) { mutableStateOf(coordinator.list()) }
 
     var pendingDestination by remember { mutableStateOf<DownloadRecord?>(null) }
     var reselectPrompt by remember { mutableStateOf<DownloadRecord?>(null) }
@@ -253,8 +256,9 @@ fun DownloadsScreen(onBack: () -> Unit) {
     var deleteTargets by remember { mutableStateOf<Pair<List<DownloadRecord>, Boolean>?>(null) }
 
     DisposableEffect(coordinator) {
-        val listener: (DownloadRecord) -> Unit = { refreshTick++ }
+        val listener: (DownloadRecord) -> Unit = { allRecords = coordinator.list() }
         coordinator.addListener(listener)
+        allRecords = coordinator.list()
         onDispose { coordinator.removeListener(listener) }
     }
 
@@ -358,9 +362,9 @@ fun DownloadsScreen(onBack: () -> Unit) {
         runCatching { context.startActivity(Intent.createChooser(intent, null)) }
     }
 
-    val records = remember(refreshTick, query, filter) {
+    val records = remember(allRecords, query, filter) {
         val term = query.trim()
-        coordinator.list().filter {
+        allRecords.filter {
             (filter == 0 || DownloadPresentation.category(it) == filter) &&
                 (term.isEmpty() || it.name.contains(term, ignoreCase = true))
         }
@@ -513,6 +517,7 @@ fun DownloadsScreen(onBack: () -> Unit) {
                                         .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
+                                    val previewVersion = previewVersions[record.id]
                                     val preview = remember(record, previewVersion) { previews.icon(record) }
                                     if (preview != null) {
                                         val bitmap = remember(preview) { preview.toBitmap().asImageBitmap() }
@@ -753,7 +758,7 @@ fun DownloadsScreen(onBack: () -> Unit) {
                 if (name.isNotEmpty() && !record.name.equals(name, true)) {
                     runCatching { coordinator.rename(record.id, name) }
                         .onFailure { toast.show(resources.getString(R.string.download_failed)) }
-                    refreshTick++
+                    allRecords = coordinator.list()
                 }
             },
         )
@@ -798,7 +803,7 @@ fun DownloadsScreen(onBack: () -> Unit) {
                     }
                 }
                 if (multiple) finishEdit()
-                refreshTick++
+                allRecords = coordinator.list()
             },
         )
     }

@@ -35,6 +35,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -113,8 +115,10 @@ fun ViaSettingsBackground(
     val context = LocalContext.current
     val isDark = ViaTheme.isDark
     val bgVersion = LocalViaThemeState.current?.backgroundVersion ?: 0
-    val prefs = remember(context, bgVersion) { BrowserPreferences(context) }
-    val wallpaper = remember(context, bgVersion, prefs.showSettingsBackground, prefs.backgroundHome) {
+    val preferences = remember(context) { BrowserPreferences(context) }
+    val settings by preferences.flow.collectAsState()
+    val showSettingsBackground = settings.labFlags and dev.ujhhgtg.via.data.settings.LabFlags.SHOW_SETTINGS_BACKGROUND != 0
+    val wallpaper = remember(context, bgVersion, showSettingsBackground, settings.backgroundHome) {
         ViaSettingsWallpaper.resolve(context)
     }
 
@@ -126,10 +130,10 @@ fun ViaSettingsBackground(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
             )
-            val nightDim = if (isDark && !prefs.disableHomeBackgroundDimming) {
-                if (HomeDesign.isLight(prefs.urlBarColor)) 128 else 64
+            val nightDim = if (isDark && !settings.disableHomeBackgroundDimming) {
+                if (HomeDesign.isLight(settings.urlBarColor)) 128 else 64
             } else 0
-            val userDim = HomeDesign.backgroundDimAlpha(prefs.backgroundInfo)
+            val userDim = HomeDesign.backgroundDimAlpha(settings.backgroundInfo)
             val filterAlpha = maxOf(nightDim, userDim) / 255f
             if (filterAlpha > 0f) {
                 Box(
@@ -138,12 +142,12 @@ fun ViaSettingsBackground(
                         .background(Color.Black.copy(alpha = filterAlpha)),
                 )
             }
-            val light = HomeDesign.isLightBackground(prefs.backgroundInfo, prefs.urlBarColor)
+            val light = HomeDesign.isLightBackground(settings.backgroundInfo, settings.urlBarColor)
             if (!isDark && !light) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color(0x99FFFFFF)),
+                        .background(ViaTheme.colors.background.copy(alpha = 0.6f)),
                 )
             }
         }

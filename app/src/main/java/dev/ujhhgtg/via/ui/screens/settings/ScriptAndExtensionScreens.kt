@@ -28,9 +28,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateSetOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -52,6 +54,8 @@ import dev.ujhhgtg.via.browser.script.ScriptStore
 import dev.ujhhgtg.via.browser.script.UserScript
 import dev.ujhhgtg.via.common.applicationIoScope
 import dev.ujhhgtg.via.data.BrowserPreferences
+import dev.ujhhgtg.via.data.settings.LabFlags
+import dev.ujhhgtg.via.data.settings.WebFlags
 import dev.ujhhgtg.via.downloads.DownloadFiles
 import dev.ujhhgtg.via.engine.DisabledReason
 import dev.ujhhgtg.via.engine.Engines
@@ -139,15 +143,12 @@ fun ScriptSettingsScreen(
     val toast = LocalViaToast.current
     val scope = rememberCoroutineScope()
     val preferences = remember(context) { BrowserPreferences(context) }
+    val settings by preferences.flow.collectAsState()
 
-    var scriptsEnabled by remember { mutableStateOf(preferences.scriptsEnabled) }
+    val scriptsEnabled = settings.webFlags and WebFlags.DISABLE_SCRIPTS == 0L
     var scripts by remember { mutableStateOf<List<UserScript>>(emptyList()) }
     var updating by remember { mutableStateOf(false) }
-    var intervalIdx by remember {
-        mutableIntStateOf(
-            SCRIPT_INTERVAL_DAYS.indexOfLast { preferences.scriptUpdateInterval >= it * SCRIPT_DAY }.coerceAtLeast(0),
-        )
-    }
+    val intervalIdx = SCRIPT_INTERVAL_DAYS.indexOfLast { settings.scriptUpdateInterval >= it * SCRIPT_DAY }.coerceAtLeast(0)
 
     var showAddMenu by remember { mutableStateOf(false) }
     var addMenuAnchor by remember { mutableStateOf(IntOffset.Zero) }
@@ -261,8 +262,7 @@ fun ScriptSettingsScreen(
                     title = stringResource(R.string.enable_scripts),
                     checked = scriptsEnabled,
                     onClick = {
-                        scriptsEnabled = !scriptsEnabled
-                        preferences.scriptsEnabled = scriptsEnabled
+                        preferences.scriptsEnabled = !scriptsEnabled
                         bridge.reloadPreferences()
                     },
                 )
@@ -349,7 +349,6 @@ fun ScriptSettingsScreen(
             singleChoiceItems = intervalLabels,
             selectedSingleChoice = intervalIdx,
             onSingleChoiceSelect = { idx ->
-                intervalIdx = idx
                 preferences.scriptUpdateInterval = SCRIPT_INTERVAL_DAYS[idx] * SCRIPT_DAY
             },
         )
@@ -518,8 +517,7 @@ fun ScriptDetailsScreen(
     val resourcesCache = remember(context) { ScriptResources(context) }
 
     var script by remember { mutableStateOf<UserScript?>(null) }
-    var overrides by remember { mutableStateOf<ScriptOverrides?>(null) }
-    var tick by remember { mutableIntStateOf(0) }
+    val downloadedResources = remember { mutableStateSetOf<String>() }
 
     var showInfoDialog by remember { mutableStateOf(false) }
     var showRunAtDialog by remember { mutableStateOf(false) }
@@ -528,12 +526,14 @@ fun ScriptDetailsScreen(
     var showResetDialog by remember { mutableStateOf(false) }
     var inspectingResourceUrl by remember { mutableStateOf<String?>(null) }
 
+    val currentScript = script
+    val currentOverrides = remember(currentScript) { currentScript?.let(::ScriptOverrides) }
+
     fun persist() {
         val current = script ?: return
-        val value = overrides?.serialize()
+        val value = currentOverrides?.serialize()
         val appCtx = context.applicationContext
         script = current.copy(userOverrides = value)
-        tick++
         scope.launch(Dispatchers.IO) {
             ScriptStore(appCtx).use { it.setUserOverrides(current.id, value) }
         }
@@ -544,8 +544,6 @@ fun ScriptDetailsScreen(
         val flow = if (scriptKey != null) store.observeByScriptId(scriptKey) else store.observeById(scriptId)
         flow.collect { loaded ->
             script = loaded
-            overrides = loaded?.let(::ScriptOverrides)
-            tick++
         }
     }
 
@@ -568,13 +566,10 @@ fun ScriptDetailsScreen(
         return url.substring(start, minOf(start + 256, end))
     }
 
-    val currentScript = script
-    val currentOverrides = overrides
-
     ViaSettingsScaffold(title = stringResource(R.string.action_edit), onBack = onBack) { bottomPadding ->
         if (currentScript != null && currentOverrides != null) {
-            val matches = remember(tick) { currentOverrides.rows(true) }
-            val excludes = remember(tick) { currentOverrides.rows(false) }
+            val matches = remember(currentOverrides) { currentOverrides.rows(true) }
+            val excludes = remember(currentOverrides) { currentOverrides.rows(false) }
 
             LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = bottomPadding) {
                 item { ViaSettingsRow(currentScript.name, currentScript.version, onClick = { showInfoDialog = true }) }
@@ -601,7 +596,7 @@ fun ScriptDetailsScreen(
                     item { ViaSettingsHeading(stringResource(R.string.requires)) }
                     items(currentScript.requires.sorted()) { url ->
                         val path = resourcesCache.path(url)
-                        val available = path.isNullOrEmpty() || File(path).isFile
+                        val available = path.isNullOrEmpty() || url in downloadedResources || File(path).isFile
                         ViaSettingsRow(
                             title = resourceLabel(url),
                             summary = if (available) null else stringResource(R.string.resource_does_not_exist_message),
@@ -613,7 +608,7 @@ fun ScriptDetailsScreen(
                     item { ViaSettingsHeading(stringResource(R.string.resources)) }
                     items(currentScript.resources.values.sorted()) { url ->
                         val path = resourcesCache.path(url)
-                        val available = path.isNullOrEmpty() || File(path).isFile
+                        val available = path.isNullOrEmpty() || url in downloadedResources || File(path).isFile
                         ViaSettingsRow(
                             title = resourceLabel(url),
                             summary = if (available) null else stringResource(R.string.resource_does_not_exist_message),
@@ -754,8 +749,9 @@ fun ScriptDetailsScreen(
                     applicationIoScope.launch {
                         val ok = resourcesCache.ensure(url)
                         withContext(Dispatchers.Main) {
-                            tick++
-                            if (!ok) {
+                            if (ok) {
+                                downloadedResources.add(url)
+                            } else {
                                 toast.show(resources.getString(R.string.file_download_failed, DownloadFiles.name(url, null, null)))
                             }
                         }
@@ -998,6 +994,7 @@ fun ExtensionSettingsScreen(onBack: () -> Unit) {
     val toast = LocalViaToast.current
     val scope = rememberCoroutineScope()
     val preferences = remember(context) { BrowserPreferences(context) }
+    val settings by preferences.flow.collectAsState()
     val manager = remember { Engines.backend.extensions }
 
     if (manager == null) {
@@ -1005,13 +1002,9 @@ fun ExtensionSettingsScreen(onBack: () -> Unit) {
         return
     }
 
-    var extensionsEnabled by remember { mutableStateOf(preferences.extensionsEnabled) }
-    var allowUnsigned by remember { mutableStateOf(preferences.allowUnsignedExtensions) }
-    var intervalIdx by remember {
-        mutableIntStateOf(
-            SCRIPT_INTERVAL_DAYS.indexOfLast { preferences.extensionUpdateInterval >= it * SCRIPT_DAY }.coerceAtLeast(0),
-        )
-    }
+    val extensionsEnabled = settings.extensionsEnabled
+    val allowUnsigned = settings.labFlags and LabFlags.ALLOW_UNSIGNED_EXTENSIONS != 0
+    val intervalIdx = SCRIPT_INTERVAL_DAYS.indexOfLast { settings.extensionUpdateInterval >= it * SCRIPT_DAY }.coerceAtLeast(0)
     var extensions by remember { mutableStateOf<List<ExtensionInfo>>(emptyList()) }
     var updating by remember { mutableStateOf(false) }
 
@@ -1113,9 +1106,9 @@ fun ExtensionSettingsScreen(onBack: () -> Unit) {
                     title = stringResource(R.string.enable_extensions),
                     checked = extensionsEnabled,
                     onClick = {
-                        extensionsEnabled = !extensionsEnabled
-                        preferences.extensionsEnabled = extensionsEnabled
-                        manager.configure(extensionsEnabled, allowUnsigned)
+                        val next = !extensionsEnabled
+                        preferences.extensionsEnabled = next
+                        manager.configure(next, allowUnsigned)
                     },
                 )
             }
@@ -1132,9 +1125,9 @@ fun ExtensionSettingsScreen(onBack: () -> Unit) {
                     summary = stringResource(R.string.allow_unsigned_extensions_description),
                     checked = allowUnsigned,
                     onClick = {
-                        allowUnsigned = !allowUnsigned
-                        preferences.allowUnsignedExtensions = allowUnsigned
-                        manager.configure(extensionsEnabled, allowUnsigned)
+                        val next = !allowUnsigned
+                        preferences.allowUnsignedExtensions = next
+                        manager.configure(extensionsEnabled, next)
                     },
                 )
             }
@@ -1198,7 +1191,6 @@ fun ExtensionSettingsScreen(onBack: () -> Unit) {
             singleChoiceItems = intervalLabels,
             selectedSingleChoice = intervalIdx,
             onSingleChoiceSelect = { idx ->
-                intervalIdx = idx
                 preferences.extensionUpdateInterval = SCRIPT_INTERVAL_DAYS[idx] * SCRIPT_DAY
             },
         )

@@ -1,6 +1,7 @@
 package dev.ujhhgtg.via.home
 
 import android.graphics.Color
+import java.util.Locale
 
 /** i6/o.b CSS, resolved from both original smali and CFR where JADX duplicated branches. */
 object HomeStyle {
@@ -23,14 +24,23 @@ object HomeStyle {
         }
         // w9.k.c0's -1 default resolves to the theme color before the night blend, like
         // ToolbarColorController.configuredBackgroundColor; legacy non-negative values too.
-        val configured = c.accentColor.takeIf { it < 0 && it != -1 } ?: background.defaultColor
-        // Night pages sit on the cover color blended halfway to black (c8.s6 Q7).
-        val color = if (dim) Color.rgb((Color.red(configured) * .5f).toInt(), (Color.green(configured) * .5f).toInt(),
+        val custom = c.accentColor.takeIf { it < 0 && it != -1 }
+        val configured = custom ?: background.defaultColor
+        // Night pages sit on a customized cover color blended halfway to black (c8.s6 Q7);
+        // the theme's own dark default background is already dark and must not be dimmed further.
+        val color = if (dim && custom != null) Color.rgb((Color.red(configured) * .5f).toInt(), (Color.green(configured) * .5f).toInt(),
             (Color.blue(configured) * .5f).toInt()) else configured
         return "rgb(${Color.red(color)},${Color.green(color)},${Color.blue(color)})"
     }
 
-    fun css(c: HomeDesign, pageBackground: PageBackground? = null): String {
+    fun css(
+        c: HomeDesign,
+        pageBackground: PageBackground? = null,
+        hoverAccentColor: Int? = null,
+        hoverAccentTextColor: Int? = null,
+    ): String {
+        val hoverBg = hoverAccentColor?.let { String.format(Locale.ROOT, "#%06X", it and 0xFFFFFF) } ?: "#7B90E3"
+        val hoverText = hoverAccentTextColor?.let { String.format(Locale.ROOT, "#%06X", it and 0xFFFFFF) } ?: "#FFF"
         val light = c.lightForegroundBackground
         val hasBackground = !c.backgroundPath.isNullOrEmpty()
         val dayText = if (light) "#1b1b1b" else "#fafafa"
@@ -71,7 +81,7 @@ object HomeStyle {
                 .opSug_wpr::-webkit-scrollbar { width:0; }
                 .opSug_wpr table { background:none; padding:0; width:100%; border-spacing:0; }
                 .opSug_wpr tr { padding:0; margin:0; display:table-row; vertical-align:inherit; border-color:inherit; }
-                .opSug_wpr tr:hover { color:#FFF; background:#7B90E3; }
+                .opSug_wpr tr:hover { color:$hoverText; background:$hoverBg; }
                 .opSug_wpr td { color:${active.suggestionText}; font-size:14px; padding:10px 17px; background:none; text-align:left; vertical-align:middle; font:14px verdana; text-decoration:none; text-indent:0; }
                 .search_bar_active { border-radius:${c.searchRadius}px ${c.searchRadius}px 0 0; color:${active.suggestionText}; background:${active.suggestion}; }
                 #bookmark_part { text-align:center; max-width:600px; background-color:transparent; margin:0 auto; padding:0; border-radius:0; }

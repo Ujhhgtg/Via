@@ -129,6 +129,9 @@ class BrowserPreferences(context: Context) {
     var disableHomeBackgroundDimming: Boolean
         get() = s.disableHomeBackgroundDimming
         set(v) = edit { it.copy(disableHomeBackgroundDimming = v) }
+    var dynamicColor: Boolean
+        get() = s.dynamicColor
+        set(v) = edit { it.copy(dynamicColor = v) }
     var searchToolBarDisabled: Set<SearchProviderId>
         get() = s.searchToolBarDisabled
         set(v) = edit { it.copy(searchToolBarDisabled = v) }

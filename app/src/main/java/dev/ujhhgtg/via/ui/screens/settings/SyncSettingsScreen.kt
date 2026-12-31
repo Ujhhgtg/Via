@@ -25,8 +25,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -99,10 +99,13 @@ fun SyncSettingsScreen(onBack: () -> Unit) {
     val toast = LocalViaToast.current
     val scope = rememberCoroutineScope()
     val preferences = remember(context) { BrowserPreferences(context) }
+    val settings by preferences.flow.collectAsState()
     val store = remember(context) { SyncConfigurationStore(context) }
 
-    var mode by remember { mutableStateOf(preferences.syncingChoice) }
-    var refreshTick by remember { mutableIntStateOf(0) }
+    val mode = settings.syncingChoice
+    var savedWebDav by remember(store) { mutableStateOf(store.read()) }
+    var lastSyncedAt by remember(context) { mutableLongStateOf(WebDavSyncRuntime.lastSynced(context)) }
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var busy by remember { mutableStateOf(false) }
     var lastSyncRequest by remember { mutableLongStateOf(0L) }
 
@@ -119,7 +122,7 @@ fun SyncSettingsScreen(onBack: () -> Unit) {
     DisposableEffect(context) {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(ctx: Context?, intent: Intent?) {
-                refreshTick++
+                nowMs = System.currentTimeMillis()
             }
         }
         val filter = IntentFilter().apply {
@@ -152,7 +155,6 @@ fun SyncSettingsScreen(onBack: () -> Unit) {
                     is CloudFeedback.Dialog -> messageDialog = fb.title to fb.message
                     CloudFeedback.None -> Unit
                 }
-                refreshTick++
             }.onFailure { err ->
                 messageDialog = resources.getString(R.string.dialog_message) to resources.getString(
                     if (err is CloudAccountClient.ServiceUnavailable) R.string.code_500 else R.string.conn_timeout,
@@ -162,7 +164,8 @@ fun SyncSettingsScreen(onBack: () -> Unit) {
     }
 
     fun handleSyncOutcome(outcome: WebDavSync.Outcome) {
-        refreshTick++
+        lastSyncedAt = WebDavSyncRuntime.lastSynced(context)
+        nowMs = System.currentTimeMillis()
         if (outcome.isSuccess) {
             toast.show(
                 resources.getString(
@@ -215,10 +218,13 @@ fun SyncSettingsScreen(onBack: () -> Unit) {
         }
     }
 
-    val savedWebDav = remember(refreshTick, mode) { store.read() }
-    val loggedIn = remember(refreshTick, mode) { preferences.login }
-    val userName = remember(refreshTick, mode) { preferences.languageUserName }
-    val cloudServer = remember(refreshTick, mode) { preferences.cloudServer }
+    val loggedIn = settings.login
+    val userName = settings.username
+    val cloudServer = settings.cloudServer ?: if (java.util.Locale.getDefault().country.equals("CN", true)) {
+        CloudServerRegion.CHINA
+    } else {
+        CloudServerRegion.GLOBAL
+    }
 
     fun selectedSectionsLabel(flags: Int): String = buildList {
         if (flags and 64 != 0) add(resources.getString(R.string.sync_data_favorites))
@@ -233,8 +239,13 @@ fun SyncSettingsScreen(onBack: () -> Unit) {
             ViaToolbarTextAction(
                 text = stringResource(if (mode == SyncProvider.CLOUD) R.string.sync_webdav else R.string.settings_cloud),
                 onClick = {
-                    mode = if (mode == SyncProvider.CLOUD) SyncProvider.WEBDAV else SyncProvider.CLOUD
-                    preferences.syncingChoice = mode
+                    val nextMode = if (mode == SyncProvider.CLOUD) SyncProvider.WEBDAV else SyncProvider.CLOUD
+                    preferences.syncingChoice = nextMode
+                    if (nextMode == SyncProvider.WEBDAV) {
+                        savedWebDav = store.read()
+                        lastSyncedAt = WebDavSyncRuntime.lastSynced(context)
+                        nowMs = System.currentTimeMillis()
+                    }
                 },
             )
         },
@@ -250,7 +261,6 @@ fun SyncSettingsScreen(onBack: () -> Unit) {
                             onClick = {
                                 confirmDialog = Triple(userName, resources.getString(R.string.log_out)) {
                                     preferences.login = false
-                                    refreshTick++
                                 }
                             },
                         )
@@ -316,17 +326,18 @@ fun SyncSettingsScreen(onBack: () -> Unit) {
                     )
                 }
             } else {
-                val configured = savedWebDav?.isConfigured == true
+                val currentWebDav = savedWebDav
+                val configured = currentWebDav?.isConfigured == true
                 val title = if (configured) {
-                    val u = savedWebDav.username
+                    val u = currentWebDav.username
                     resources.getString(R.string.sync_webdav_user, u.take(3) + "*".repeat((u.length - 3).coerceAtLeast(0)))
                 } else resources.getString(R.string.sync_webdav)
-                val synced = WebDavSyncRuntime.lastSynced(context)
+                val synced = lastSyncedAt
                 val summary = if (!configured) resources.getString(R.string.no_configuration)
                 else if (synced == 0L) resources.getString(R.string.has_never_been_synced)
                 else {
-                    val rel = if ((System.currentTimeMillis() - synced) / 60_000 < 1) resources.getString(R.string.just_now)
-                    else DateUtils.getRelativeTimeSpanString(synced, System.currentTimeMillis(), 60_000, 65552)
+                    val rel = if ((nowMs - synced) / 60_000 < 1) resources.getString(R.string.just_now)
+                    else DateUtils.getRelativeTimeSpanString(synced, nowMs, 60_000, 65552)
                     resources.getString(R.string.synced_, rel)
                 }
 
@@ -369,8 +380,9 @@ fun SyncSettingsScreen(onBack: () -> Unit) {
                         disabled = !configured,
                         onClick = {
                             savedWebDav?.let {
-                                store.save(it.copy(flags = it.flags xor 1))
-                                refreshTick++
+                                val updated = it.copy(flags = it.flags xor 1)
+                                store.save(updated)
+                                savedWebDav = updated
                             }
                         },
                     )
@@ -433,24 +445,24 @@ fun SyncSettingsScreen(onBack: () -> Unit) {
             onDismiss = { showWebDavConfig = false },
             onSave = { url, username, password, digestAuth, trustSelfSigned, path ->
                 showWebDavConfig = false
+                val currentWebDav = savedWebDav
                 val server = url.let { if (it.isNotEmpty() && !it.endsWith('/')) "$it/" else it }
-                val same = savedWebDav != null && savedWebDav.baseUrl == server && savedWebDav.username == username
-                val id = if (same) savedWebDav.id else generateSequence {
+                val same = currentWebDav != null && currentWebDav.baseUrl == server && currentWebDav.username == username
+                val id = if (same) currentWebDav.id else generateSequence {
                     (0 until 4).map { ('a'..'z').random() }.joinToString("")
-                }.first { it != savedWebDav?.id }
-                store.save(
-                    SyncConfiguration(
-                        id = id,
-                        url = server,
-                        username = username,
-                        password = password,
-                        digestAuth = digestAuth,
-                        trustSelfSigned = trustSelfSigned,
-                        path = path,
-                        flags = savedWebDav?.flags ?: 81,
-                    ),
+                }.first { it != currentWebDav?.id }
+                val updated = SyncConfiguration(
+                    id = id,
+                    url = server,
+                    username = username,
+                    password = password,
+                    digestAuth = digestAuth,
+                    trustSelfSigned = trustSelfSigned,
+                    path = path,
+                    flags = currentWebDav?.flags ?: 81,
                 )
-                refreshTick++
+                store.save(updated)
+                savedWebDav = updated
             },
         )
     }
@@ -468,7 +480,6 @@ fun SyncSettingsScreen(onBack: () -> Unit) {
                 if (chosen != cloudServer) {
                     preferences.cloudServer = chosen
                     preferences.login = false
-                    refreshTick++
                 }
             },
         )
@@ -515,8 +526,9 @@ fun SyncSettingsScreen(onBack: () -> Unit) {
                 negativeText = stringResource(android.R.string.cancel),
                 onPositiveClick = { chosen, _ ->
                     val nextFlags = chosen.fold(saved.flags and 112.inv()) { acc, i -> acc or bits[i] }
-                    store.save(saved.copy(flags = nextFlags))
-                    refreshTick++
+                    val updated = saved.copy(flags = nextFlags)
+                    store.save(updated)
+                    savedWebDav = updated
                     if (nextFlags and 112 != 0) syncWebDav(op)
                 },
             )

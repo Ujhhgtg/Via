@@ -107,7 +107,7 @@ internal fun ViaNavigation(
         LocalViaToast provides toasts,
         LocalViaThemeState provides theme,
     ) {
-        ViaTheme(theme.isDark, theme.fontFamily) {
+        ViaTheme(theme.isDark, theme.fontFamily, theme.dynamicColor, theme.themeVersion) {
             Box(Modifier.fillMaxSize()) {
                 val swipe = if (LocalLayoutDirection.current == LayoutDirection.Rtl) {
                     NavSwipeDirection.RightToLeft

@@ -201,7 +201,9 @@ import dev.ujhhgtg.via.ui.navigation.ViaRoute
 import dev.ujhhgtg.via.ui.screens.reader.PageToolsAction
 import dev.ujhhgtg.via.ui.screens.reader.PageToolsFlags
 import dev.ujhhgtg.via.ui.screens.reader.ReaderPageTools
+import androidx.compose.ui.graphics.toArgb
 import dev.ujhhgtg.via.ui.dialog.ViaDialog
+import dev.ujhhgtg.via.ui.theme.viaColors
 import dev.ujhhgtg.via.video.FullscreenVideoActions
 import dev.ujhhgtg.via.video.FullscreenVideoController
 import dev.ujhhgtg.via.video.VideoPictureInPicture
@@ -653,7 +655,12 @@ class BrowserController(
         val color: Int,
         val dimmingDisabled: Boolean,
     )
+    private data class ThemePaletteKey(
+        val dynamicColor: Boolean,
+        val defaultBackgroundColor: Int,
+    )
     private var backgroundDesign: BackgroundDesign? = null
+    private var appliedThemeKey: ThemePaletteKey? = null
 
     // Computed layout metrics matching BrowserLayout
     val effectiveTopHeightPx: Int get() = if (geometry.topHeight > 0) geometry.topHeight + topInsetPadding.top else 0
@@ -2166,10 +2173,21 @@ class BrowserController(
             preferences.urlBarColor,
             preferences.disableHomeBackgroundDimming,
         )
+        val themeKey = ThemePaletteKey(
+            preferences.dynamicColor,
+            activity.viaColors(dark).background.toArgb(),
+        )
+        val themePaletteChanged = appliedThemeKey != null && appliedThemeKey != themeKey
+        if (themePaletteChanged) {
+            PageColorCache.clear()
+            GeneratedDocumentState.mark(GeneratedDocumentState.HOME_STYLE or GeneratedDocumentState.ABOUT)
+            refreshCustomizedHome()
+            refreshGeneratedDocuments()
+        }
         updateNativeBrowserBackground(dark)
         val internal = currentPage()?.url?.let { pageTypeOf(it).isInternalDocument } == true
         when {
-            nightApplied != null && nightApplied != dark -> toolbarColors.onThemeChanged(internal)
+            (nightApplied != null && nightApplied != dark) || themePaletteChanged -> toolbarColors.onThemeChanged(internal)
             backgroundDesign != null && backgroundDesign != design -> toolbarColors.onHomeBackgroundChanged(internal)
         }
         current()?.let { active ->
@@ -2177,6 +2195,7 @@ class BrowserController(
         }
         toolbarColors.rebindControls()
         backgroundDesign = design
+        appliedThemeKey = themeKey
         nightApplied = dark
         current()?.let { active ->
             val raw = active.page.progress

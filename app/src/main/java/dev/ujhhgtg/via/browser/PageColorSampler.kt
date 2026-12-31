@@ -91,7 +91,7 @@ internal class PageColorSampler(
         }, 200L)
     }
 
-    private fun backgroundColor(view: View): Int = viaColors(isNight()).background.toArgb()
+    private fun backgroundColor(view: View): Int = view.context.viaColors(isNight()).background.toArgb()
 
     private fun isInternalDocument(view: View, url: String?): Boolean = url != null &&
         UrlInputText.isInternalDocument(url, view.context.filesDir.path)
@@ -105,6 +105,7 @@ internal object PageColorCache {
     fun get(url: String?, fallback: Int): Int = key(url).let { if (it.isEmpty()) fallback else colors[it] ?: fallback }
     fun put(url: String?, color: Int) { key(url).takeIf(String::isNotEmpty)?.let { colors[it] = color } }
     fun remove(url: String?) { key(url).takeIf(String::isNotEmpty)?.let(colors::remove) }
+    fun clear() { colors.clear() }
 
     internal fun key(url: String?): String {
         if (url == null || url.length < 3) return ""

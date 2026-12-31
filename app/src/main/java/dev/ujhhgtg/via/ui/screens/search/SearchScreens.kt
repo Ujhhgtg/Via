@@ -127,6 +127,7 @@ import dev.ujhhgtg.via.ui.navigation.LocalViaBrowserBridge
 import dev.ujhhgtg.via.ui.navigation.ViaRoute
 import dev.ujhhgtg.via.ui.theme.ViaDimensions
 import dev.ujhhgtg.via.ui.theme.ViaTheme
+import dev.ujhhgtg.via.ui.theme.viaColors
 import java.util.Locale
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -444,9 +445,10 @@ fun UrlInputScreen(
     if (route.colored) {
         val bg = route.backgroundColor
         val light = AndroidColor.red(bg) * 0.299 + AndroidColor.green(bg) * 0.587 + AndroidColor.blue(bg) * 0.114 >= 192
+        val lightColors = if (light) context.viaColors(false) else null
         barBgColor = Color(bg)
-        barTextColor = if (light) Color(0xDE000000) else Color.White
-        barIconColor = if (light) Color(0xFF232323) else Color.White
+        barTextColor = lightColors?.primaryText ?: Color.White
+        barIconColor = lightColors?.subtle ?: Color.White
         lightStatus = light
     } else {
         barBgColor = ViaTheme.colors.background
@@ -659,7 +661,7 @@ fun UrlInputScreen(
                     .layoutId("scrim")
                     .fillMaxSize()
                     .graphicsLayer { alpha = (1f - expandProgress).coerceIn(0f, 1f) }
-                    .background(Color(0x40808080))
+                    .background(ViaTheme.colors.popupScrim.copy(alpha = 0.25f))
                     .then(
                         if (!expanded) {
                             Modifier.clickable(

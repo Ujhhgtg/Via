@@ -1122,6 +1122,9 @@
     <string name="script_deleted">Script deleted</string>
     <string name="font_deleted">Font deleted</string>
     <string name="skin_deleted">Skin deleted</string>
+    <string name="dynamic_wallpaper_color">Dynamic wallpaper color</string>
+    <string name="dynamic_wallpaper_color_description">Extract theme colors from your system wallpaper</string>
+    <string name="dynamic_wallpaper_color_unsupported">Requires Android 12 or later</string>
     <string name="night_filter_preview" translatable="false">Less is more.</string>
     <string name="night_filter_preview_china" translatable="false">莫忧世事兼身事，须著人间比梦间。</string>
 </resources>

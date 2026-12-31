@@ -95,11 +95,12 @@ class SplitPackageInstallerActivity : ComponentActivity() {
         super.onCreate(state)
 
         val dark = preferences.isNightMode
+        val dynamicColor = preferences.dynamicColor
         val fontFamily = ViaThemeState.loadFontFamily(this)
 
         setContent {
             CompositionLocalProvider(LocalViaToast provides toastState) {
-                ViaTheme(darkTheme = dark, fontFamily = fontFamily) {
+                ViaTheme(darkTheme = dark, fontFamily = fontFamily, dynamicColor = dynamicColor) {
                     when (val current = dialogState) {
                         DialogState.None -> Unit
                         is DialogState.ChooseBase -> {

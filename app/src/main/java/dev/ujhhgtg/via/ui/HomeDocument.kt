@@ -28,12 +28,17 @@ class HomeDocument(private val context: Context, private val preferences: Browse
 
     fun write(favorites: List<Favorite>, dark: Boolean, nativeGestureAllowed: Boolean = false): String {
         val config = design(dark)
+        val themeColors = context.viaColors(dark)
         // Backends that cannot render translucent pages (Gecko) draw the window layers in CSS instead.
         val pageBackground = if (Engines.backend.capabilities.translucentPages) null else HomeStyle.PageBackground(
             imageUrl = HomeBackground.homepageImageFile(context, preferences.backgroundHome)?.name,
-            defaultColor = viaColors(dark).background.toArgb(),
+            defaultColor = themeColors.background.toArgb(),
         )
-        val css = File(context.filesDir, "homepage.css").apply { writeText(HomeStyle.css(config, pageBackground)) }
+        val hoverAccent = if (preferences.dynamicColor) themeColors.accent.toArgb() else null
+        val hoverAccentText = if (preferences.dynamicColor) themeColors.accentText.toArgb() else null
+        val css = File(context.filesDir, "homepage.css").apply {
+            writeText(HomeStyle.css(config, pageBackground, hoverAccent, hoverAccentText))
+        }
         val logo = preferences.homeTag?.takeIf { it.isNotEmpty() } ?: context.assets.open("home/default-logo.html").bufferedReader().use { it.readText() }
         val title = escape(context.getString(R.string.home))
         val bookmarkTitle = escape(context.getString(R.string.action_bookmarks))

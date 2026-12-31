@@ -133,9 +133,11 @@ import dev.ujhhgtg.via.ui.navigation.LocalViaBrowserBridge
 import dev.ujhhgtg.via.ui.navigation.NavResultKey
 import dev.ujhhgtg.via.ui.navigation.TextEditorTarget
 import dev.ujhhgtg.via.ui.navigation.ViaRoute
+import androidx.compose.ui.graphics.toArgb
 import dev.ujhhgtg.via.ui.theme.LocalViaThemeState
 import dev.ujhhgtg.via.ui.theme.ViaDimensions
 import dev.ujhhgtg.via.ui.theme.ViaTheme
+import dev.ujhhgtg.via.ui.theme.viaColors
 import java.io.File
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -239,7 +241,7 @@ fun HomeCustomizationScreen(onBack: () -> Unit) {
                     val uri = document.write(FavoritesRepository(database).list(), isDark, false)
                     val background = if (backgroundChanged && !selfPaintedBg) {
                         HomeBackground.createWindowImage(context, preferences.backgroundHome)
-                            ?: (preferences.urlBarColor.takeIf { it != -1 } ?: if (isDark) AndroidColor.BLACK else AndroidColor.WHITE).toDrawable()
+                            ?: (preferences.urlBarColor.takeIf { it != -1 } ?: context.viaColors(isDark).background.toArgb()).toDrawable()
                     } else null
                     uri to background
                 } catch (error: IOException) {
@@ -849,7 +851,7 @@ private fun BackgroundPalette(selected: Int, onSelect: (Int) -> Unit) {
                 Box(Modifier.fillParentMaxWidth(1f / count).height(84.dp), contentAlignment = Alignment.Center) {
                     Box(
                         modifier = Modifier.size(48.dp).clip(CircleShape)
-                            .then(if (index == selected) Modifier.background(Color(0x40808080)) else Modifier)
+                            .then(if (index == selected) Modifier.background(ViaTheme.colors.highlight) else Modifier)
                             .clickable { onSelect(index) },
                         contentAlignment = Alignment.Center,
                     ) {
@@ -1104,7 +1106,7 @@ fun FavoriteSortScreen(onBack: () -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0x40808080))
+            .background(ViaTheme.colors.popupScrim.copy(alpha = 0.25f))
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onBack),
         contentAlignment = Alignment.BottomCenter,
     ) {

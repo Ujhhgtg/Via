@@ -35,6 +35,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -70,12 +71,14 @@ import dev.ujhhgtg.via.data.BrowserDatabase
 import dev.ujhhgtg.via.data.BrowserPreferences
 import dev.ujhhgtg.via.data.SettingsData
 import dev.ujhhgtg.via.data.SettingsDataRepository
+import dev.ujhhgtg.via.data.settings.AppFlags
 import dev.ujhhgtg.via.data.settings.BackupSections
 import dev.ujhhgtg.via.data.settings.ClearDataCategory
 import dev.ujhhgtg.via.data.settings.RestoreTabsMode
 import dev.ujhhgtg.via.data.settings.ScreenOrientation
 import dev.ujhhgtg.via.data.settings.SslWarningType
 import dev.ujhhgtg.via.data.settings.UserAgentId
+import dev.ujhhgtg.via.data.settings.WebFlags
 import dev.ujhhgtg.via.engine.Engines
 import dev.ujhhgtg.via.settings.ExternalDownloadManagers
 import dev.ujhhgtg.via.settings.ExternalVideoPlayers
@@ -101,6 +104,7 @@ import dev.ujhhgtg.via.ui.navigation.ViaRoute
 import dev.ujhhgtg.via.ui.navigation.predictiveBackSupported
 import dev.ujhhgtg.via.ui.theme.LocalViaThemeState
 import dev.ujhhgtg.via.ui.theme.ViaTheme
+import dev.ujhhgtg.via.ui.theme.dynamicColorSupported
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -147,14 +151,17 @@ fun GeneralSettingsScreen(onBack: () -> Unit) {
     val resources = LocalResources.current
     val navigator = LocalNavigator.current
     val toast = LocalViaToast.current
+    val themeState = LocalViaThemeState.current
     val scope = rememberCoroutineScope()
     val config = LocalConfiguration.current
     val preferences = remember(context) { BrowserPreferences(context) }
+    val settings by preferences.flow.collectAsState()
+    val customUserAgents by remember(context) {
+        SettingsDataRepository(BrowserDatabase.shared(context)).observe(SettingsData.USER_AGENT)
+    }.collectAsState(initial = emptyList())
 
-    var refreshTick by remember { mutableIntStateOf(0) }
     var managers by remember { mutableStateOf<List<ExternalDownloadManagers.Choice>?>(null) }
     var players by remember { mutableStateOf<List<ExternalVideoPlayers.Choice>?>(null) }
-    var agentTitle by remember { mutableStateOf<String?>(null) }
     var activeDialog by remember { mutableStateOf(GeneralDialog.NONE) }
     var transferBusy by remember { mutableStateOf(false) }
     var backupSections by remember { mutableIntStateOf(31) }
@@ -189,29 +196,21 @@ fun GeneralSettingsScreen(onBack: () -> Unit) {
         runCatching { context.startActivity(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)) }
     }
 
-    LaunchedEffect(preferences) {
-        preferences.flow.collect { refreshTick++ }
-    }
-
-    LaunchedEffect(refreshTick) {
+    LaunchedEffect(Unit) {
         val appContext = context.applicationContext
-        val selectedUa = preferences.userAgentChoice
-        val (m, p, ua) = withContext(Dispatchers.IO) {
+        val (m, p) = withContext(Dispatchers.IO) {
             val dm = runCatching { ExternalDownloadManagers.choices(appContext) }.getOrNull()
             val vp = runCatching { ExternalVideoPlayers.choices(appContext) }.getOrNull()
-            val title = runCatching {
-                when (selectedUa) {
-                    is UserAgentId.Builtin -> appContext.getString(UserAgentPolicy.labelRes(selectedUa.preset))
-                    is UserAgentId.Custom -> SettingsDataRepository(BrowserDatabase.shared(appContext)).find(selectedUa.dbId)
-                        ?.takeIf { it.type == SettingsData.USER_AGENT }?.title.orEmpty()
-                    UserAgentId.InlineCustom -> appContext.getString(R.string.agent_custom)
-                }
-            }.getOrNull()
-            Triple(dm, vp, title)
+            dm to vp
         }
         managers = m
         players = p
-        agentTitle = ua
+    }
+
+    val agentTitle = when (val selectedUa = settings.userAgentChoice) {
+        is UserAgentId.Builtin -> stringResource(UserAgentPolicy.labelRes(selectedUa.preset))
+        is UserAgentId.Custom -> customUserAgents.firstOrNull { it.id == selectedUa.dbId }?.title.orEmpty()
+        UserAgentId.InlineCustom -> stringResource(R.string.agent_custom)
     }
 
     fun exportDate(): String {
@@ -239,7 +238,6 @@ fun GeneralSettingsScreen(onBack: () -> Unit) {
             val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
             runCatching { context.contentResolver.takePersistableUriPermission(uri, flags) }
             preferences.downloadDirectory = uri.toString()
-            refreshTick++
         }
     }
 
@@ -333,7 +331,6 @@ fun GeneralSettingsScreen(onBack: () -> Unit) {
                             deps.filterNot { resources.ensure(it) }
                         }
                     }
-                    refreshTick++
                 }
             }
         }
@@ -372,9 +369,8 @@ fun GeneralSettingsScreen(onBack: () -> Unit) {
     val restoreChoices = RestoreTabsMode.entries
     val restoreLabels = intArrayOf(R.string.disable_restore, R.string.always_restore, R.string.ask_first)
 
-    // Trigger recomposition cleanly from refreshTick
-    val currentLanguage = remember(refreshTick) {
-        val lang = preferences.language.orEmpty()
+    val currentLanguage = remember(settings.language, resources) {
+        val lang = settings.language.orEmpty()
         if (lang.isEmpty()) resources.getString(R.string.follow_system)
         else {
             val loc = Locale.forLanguageTag(lang)
@@ -383,16 +379,14 @@ fun GeneralSettingsScreen(onBack: () -> Unit) {
             (if (c.isEmpty()) n else "$n($c)").takeUnless { it == lang } ?: resources.getString(R.string.follow_system)
         }
     }
-    val currentHome = remember(refreshTick) {
-        when (preferences.home) {
-            "about:home", "about:links" -> resources.getString(R.string.default_set)
-            "about:blank" -> resources.getString(R.string.action_blank)
-            "about:bookmarks" -> resources.getString(R.string.action_bookmarks)
-            else -> preferences.home
-        }
+    val currentHome = when (settings.home) {
+        "about:home", "about:links" -> stringResource(R.string.default_set)
+        "about:blank" -> stringResource(R.string.action_blank)
+        "about:bookmarks" -> stringResource(R.string.action_bookmarks)
+        else -> settings.home
     }
-    val currentDownloadDir = remember(refreshTick) {
-        val dir = preferences.downloadDirectory
+    val currentDownloadDir = remember(settings.downloadDirectory, context) {
+        val dir = settings.downloadDirectory
         if (!dir.startsWith("content://")) "/sdcard/$dir"
         else {
             val uri = dir.toUri()
@@ -413,14 +407,15 @@ fun GeneralSettingsScreen(onBack: () -> Unit) {
         }
     }
 
-    val currentManager = managers?.firstOrNull { it.id == preferences.downloadManager.orEmpty() } ?: managers?.firstOrNull()
-    val currentPlayer = players?.firstOrNull { it.packageName == preferences.videoPlayer.orEmpty() } ?: players?.firstOrNull()
-    val showUndoClose = remember(refreshTick) { preferences.showUndoCloseTab }
-    val currentOrientationIdx = remember(refreshTick, orientationAllowed) {
-        if (orientationAllowed) orientationChoices.indexOf(preferences.screenOrientation).coerceAtLeast(0) else 0
-    }
-    val currentRestoreIdx = remember(refreshTick) { restoreChoices.indexOf(preferences.restoreClosedTabs).coerceAtLeast(0) }
-    val currentUiFont = remember(refreshTick) { preferences.uiFont }
+    val currentManager = managers?.firstOrNull { it.id == settings.downloadManager.orEmpty() } ?: managers?.firstOrNull()
+    val currentPlayer = players?.firstOrNull { it.packageName == settings.videoPlayer.orEmpty() } ?: players?.firstOrNull()
+    val showUndoClose = settings.appFlags and AppFlags.SHOW_UNDO_CLOSE_TAB != 0
+    val currentOrientationIdx = if (orientationAllowed) {
+        orientationChoices.indexOf(settings.screenOrientation).coerceAtLeast(0)
+    } else 0
+    val currentRestoreIdx = restoreChoices.indexOf(settings.restoreClosedTabs).coerceAtLeast(0)
+    val currentUiFont = settings.uiFont
+    val dynamicColor = settings.dynamicColor
 
     ViaSettingsScaffold(title = stringResource(R.string.settings_general), onBack = onBack) { bottomPadding ->
         LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = bottomPadding) {
@@ -430,6 +425,22 @@ fun GeneralSettingsScreen(onBack: () -> Unit) {
             item { ViaSettingsRow(stringResource(R.string.block_ads), onClick = { navigator.push(ViaRoute.BlockAdsSettings) }) }
             item { ViaSettingsRow(stringResource(R.string.site_conf), onClick = { navigator.push(ViaRoute.GlobalSiteSettings) }) }
             item { ViaSettingsRow(stringResource(R.string.action_night), onClick = { navigator.push(ViaRoute.NightModeSettings) }) }
+            item {
+                ViaSettingsToggleRow(
+                    title = stringResource(R.string.dynamic_wallpaper_color),
+                    summary = stringResource(
+                        if (dynamicColorSupported) R.string.dynamic_wallpaper_color_description
+                        else R.string.dynamic_wallpaper_color_unsupported,
+                    ),
+                    checked = dynamicColorSupported && dynamicColor,
+                    disabled = !dynamicColorSupported,
+                    onClick = {
+                        preferences.dynamicColor = !dynamicColor
+                        GeneratedDocumentState.mark(GeneratedDocumentState.HOME_STYLE or GeneratedDocumentState.ABOUT)
+                        themeState?.refresh(context)
+                    },
+                )
+            }
             item { ViaSettingsRow(stringResource(R.string.reader_mode), onClick = { navigator.push(ViaRoute.ReaderSettings) }) }
             item { ViaSettingsRow(stringResource(R.string.toolbars_settings), onClick = { navigator.push(ViaRoute.ToolbarSettings) }) }
             item { ViaSettingsRow(stringResource(R.string.customize_menu), onClick = { navigator.push(ViaRoute.MenuCustomization) }) }
@@ -498,7 +509,6 @@ fun GeneralSettingsScreen(onBack: () -> Unit) {
                     checked = showUndoClose,
                     onClick = {
                         preferences.showUndoCloseTab = !showUndoClose
-                        refreshTick++
                     },
                 )
             }
@@ -530,7 +540,7 @@ fun GeneralSettingsScreen(onBack: () -> Unit) {
     when (activeDialog) {
         GeneralDialog.NONE -> Unit
         GeneralDialog.HOMEPAGE -> {
-            val current = when (preferences.home) {
+            val current = when (settings.home) {
                 "about:home", "about:links" -> 0
                 "about:blank" -> 1
                 "about:bookmarks" -> 2
@@ -549,7 +559,6 @@ fun GeneralSettingsScreen(onBack: () -> Unit) {
                 onSingleChoiceSelect = { which ->
                     if (which < 3) {
                         preferences.home = arrayOf("about:home", "about:blank", "about:bookmarks")[which]
-                        refreshTick++
                         activeDialog = GeneralDialog.NONE
                     } else {
                         activeDialog = GeneralDialog.CUSTOM_HOMEPAGE
@@ -563,7 +572,7 @@ fun GeneralSettingsScreen(onBack: () -> Unit) {
                 title = stringResource(R.string.title_custom_homepage),
                 fields = listOf(
                     ViaInputFieldSpec(
-                        initialText = preferences.home.takeUnless { it.startsWith("about:") } ?: "https://m.baidu.com/",
+                        initialText = settings.home.takeUnless { it.startsWith("about:") } ?: "https://m.baidu.com/",
                         hint = stringResource(R.string.title_custom_homepage),
                         lines = 3,
                     ),
@@ -575,7 +584,6 @@ fun GeneralSettingsScreen(onBack: () -> Unit) {
                     val normalized = UrlResolver.normalizeInput(raw, null)
                     if (normalized != null && normalized.contains("://")) {
                         preferences.home = normalized
-                        refreshTick++
                     }
                 },
             )
@@ -597,7 +605,7 @@ fun GeneralSettingsScreen(onBack: () -> Unit) {
             val labels = listOf(stringResource(R.string.follow_system)) + tags.map { tag ->
                 Locale.forLanguageTag(tag).let { it.getDisplayName(it) }
             }
-            val selectedTag = preferences.language?.let { Locale.forLanguageTag(it).toLanguageTag() }
+            val selectedTag = settings.language?.let { Locale.forLanguageTag(it).toLanguageTag() }
             val currentIdx = tags.indexOfFirst { Locale.forLanguageTag(it).toLanguageTag() == selectedTag } + 1
             ViaAlertDialog(
                 onDismissRequest = { activeDialog = GeneralDialog.NONE },
@@ -607,7 +615,6 @@ fun GeneralSettingsScreen(onBack: () -> Unit) {
                 onSingleChoiceSelect = { which ->
                     if (which != currentIdx) {
                         preferences.language = tags.getOrNull(which - 1)
-                        refreshTick++
                         activeDialog = GeneralDialog.RESTART_LANGUAGE
                     } else {
                         activeDialog = GeneralDialog.NONE
@@ -636,14 +643,13 @@ fun GeneralSettingsScreen(onBack: () -> Unit) {
                 onDismissRequest = { activeDialog = GeneralDialog.NONE },
                 title = stringResource(R.string.orientation),
                 singleChoiceItems = orientationLabels.map { stringResource(it) },
-                selectedSingleChoice = orientationChoices.indexOf(preferences.screenOrientation).coerceAtLeast(0),
+                selectedSingleChoice = orientationChoices.indexOf(settings.screenOrientation).coerceAtLeast(0),
                 onSingleChoiceSelect = { which ->
                     val chosen = orientationChoices.getOrNull(which) ?: return@ViaAlertDialog
                     preferences.screenOrientation = chosen
                     if (orientationAllowed) {
                         context.findActivity()?.requestedOrientation = preferences.resolvedScreenOrientation()
                     }
-                    refreshTick++
                 },
             )
         }
@@ -658,7 +664,6 @@ fun GeneralSettingsScreen(onBack: () -> Unit) {
                 onItemClick = { which ->
                     if (which == 0) {
                         preferences.downloadDirectory = Environment.DIRECTORY_DOWNLOADS
-                        refreshTick++
                     } else {
                         launchChooseDir()
                     }
@@ -671,11 +676,10 @@ fun GeneralSettingsScreen(onBack: () -> Unit) {
                 onDismissRequest = { activeDialog = GeneralDialog.NONE },
                 title = stringResource(R.string.addon_download),
                 singleChoiceItems = list.map { it.label },
-                selectedSingleChoice = list.indexOfFirst { it.id == preferences.downloadManager.orEmpty() }.coerceAtLeast(0),
+                selectedSingleChoice = list.indexOfFirst { it.id == settings.downloadManager.orEmpty() }.coerceAtLeast(0),
                 onSingleChoiceSelect = { idx ->
                     list.getOrNull(idx)?.let {
                         preferences.downloadManager = it.id
-                        refreshTick++
                     }
                 },
             )
@@ -687,17 +691,16 @@ fun GeneralSettingsScreen(onBack: () -> Unit) {
                 title = stringResource(R.string.external_video_player),
                 message = stringResource(R.string.external_video_player_description),
                 singleChoiceItems = list.map { it.label },
-                selectedSingleChoice = list.indexOfFirst { it.packageName == preferences.videoPlayer.orEmpty() }.coerceAtLeast(0),
+                selectedSingleChoice = list.indexOfFirst { it.packageName == settings.videoPlayer.orEmpty() }.coerceAtLeast(0),
                 onSingleChoiceSelect = { idx ->
                     list.getOrNull(idx)?.let {
                         preferences.videoPlayer = it.packageName
-                        refreshTick++
                     }
                 },
             )
         }
         GeneralDialog.CLEAR_DATA -> {
-            val initial = dataCategories.indices.filter { dataCategories[it] in preferences.clearData }.toSet()
+            val initial = dataCategories.indices.filter { dataCategories[it] in settings.clearData }.toSet()
             ViaAlertDialog(
                 onDismissRequest = { activeDialog = GeneralDialog.NONE },
                 title = stringResource(R.string.clear_data),
@@ -717,7 +720,7 @@ fun GeneralSettingsScreen(onBack: () -> Unit) {
             )
         }
         GeneralDialog.CLEAR_ON_EXIT -> {
-            val initial = dataCategories.indices.filter { dataCategories[it] in preferences.clearDataOnExit }.toSet()
+            val initial = dataCategories.indices.filter { dataCategories[it] in settings.clearDataOnExit }.toSet()
             ViaAlertDialog(
                 onDismissRequest = { activeDialog = GeneralDialog.NONE },
                 title = stringResource(R.string.clear_data_on_exit),
@@ -812,7 +815,6 @@ fun GeneralSettingsScreen(onBack: () -> Unit) {
                     val chosen = restoreChoices.getOrNull(which) ?: return@ViaAlertDialog
                     preferences.restoreClosedTabs = chosen
                     if (chosen != RestoreTabsMode.NEVER) toast.show(resources.getString(R.string.restore_tabs_hint_settings))
-                    refreshTick++
                 },
             )
         }
@@ -829,9 +831,10 @@ fun PrivacySettingsScreen(onBack: () -> Unit) {
     val preferences = remember(context) {
         BrowserPreferences(context).also(GeneratedDocumentState::initialize)
     }
-    var doNotTrack by remember { mutableStateOf(preferences.doNotTrack) }
-    var disableWebRtc by remember { mutableStateOf(preferences.disableWebRtc) }
-    var doNotSell by remember { mutableStateOf(preferences.doNotSellOrShare) }
+    val settings by preferences.flow.collectAsState()
+    val doNotTrack = settings.webFlags and WebFlags.DO_NOT_TRACK != 0L
+    val disableWebRtc = settings.webFlags and WebFlags.DISABLE_WEBRTC != 0L
+    val doNotSell = settings.webFlags and WebFlags.DO_NOT_SELL_OR_SHARE != 0L
 
     ViaSettingsScaffold(title = stringResource(R.string.settings_privacy), onBack = onBack) { bottomPadding ->
         LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = bottomPadding) {
@@ -840,8 +843,7 @@ fun PrivacySettingsScreen(onBack: () -> Unit) {
                     title = stringResource(R.string.do_not_track),
                     checked = doNotTrack,
                     onClick = {
-                        doNotTrack = !doNotTrack
-                        preferences.doNotTrack = doNotTrack
+                        preferences.doNotTrack = !doNotTrack
                         GeneratedDocumentState.mark(GeneratedDocumentState.PAGE_SETTINGS)
                     },
                 )
@@ -851,8 +853,7 @@ fun PrivacySettingsScreen(onBack: () -> Unit) {
                     title = stringResource(R.string.disable_webrtc),
                     checked = disableWebRtc,
                     onClick = {
-                        disableWebRtc = !disableWebRtc
-                        preferences.disableWebRtc = disableWebRtc
+                        preferences.disableWebRtc = !disableWebRtc
                     },
                 )
             }
@@ -862,8 +863,7 @@ fun PrivacySettingsScreen(onBack: () -> Unit) {
                     summary = stringResource(R.string.do_not_sell_or_share_description),
                     checked = doNotSell,
                     onClick = {
-                        doNotSell = !doNotSell
-                        preferences.doNotSellOrShare = doNotSell
+                        preferences.doNotSellOrShare = !doNotSell
                         GeneratedDocumentState.mark(GeneratedDocumentState.PAGE_SETTINGS)
                     },
                 )
@@ -881,12 +881,13 @@ fun AdvancedSettingsScreen(onBack: () -> Unit) {
     val preferences = remember(context) {
         BrowserPreferences(context).also(GeneratedDocumentState::initialize)
     }
-    var saveData by remember { mutableStateOf(preferences.saveData) }
-    var showSniffer by remember { mutableStateOf(preferences.showSnifferButton) }
-    var webPageDebug by remember { mutableStateOf(preferences.webPageDebug) }
-    var disablePredictive by remember { mutableStateOf(preferences.disablePredictiveBack) }
-    var disableCustomTabs by remember { mutableStateOf(preferences.disableCustomTabs) }
-    var disableSafeBrowsing by remember { mutableStateOf(!preferences.safeBrowsing) }
+    val settings by preferences.flow.collectAsState()
+    val saveData = settings.webFlags and WebFlags.SAVE_DATA != 0L
+    val showSniffer = settings.appFlags and AppFlags.SHOW_SNIFFER_BUTTON != 0
+    val webPageDebug = settings.webFlags and WebFlags.WEB_PAGE_DEBUG != 0L
+    val disablePredictive = settings.appFlags and AppFlags.DISABLE_PREDICTIVE_BACK != 0
+    val disableCustomTabs = settings.appFlags and AppFlags.DISABLE_CUSTOM_TABS != 0
+    val disableSafeBrowsing = settings.webFlags and WebFlags.DISABLE_SAFE_BROWSING != 0L
     var showDebugInfoDialog by remember { mutableStateOf(false) }
     var showSslConfirmDialog by remember { mutableStateOf(false) }
 
@@ -898,8 +899,7 @@ fun AdvancedSettingsScreen(onBack: () -> Unit) {
                     summary = stringResource(R.string.save_data_description),
                     checked = saveData,
                     onClick = {
-                        saveData = !saveData
-                        preferences.saveData = saveData
+                        preferences.saveData = !saveData
                         GeneratedDocumentState.mark(GeneratedDocumentState.PAGE_SETTINGS)
                     },
                 )
@@ -909,8 +909,7 @@ fun AdvancedSettingsScreen(onBack: () -> Unit) {
                     title = stringResource(R.string.show_sniffer_btn_automatically),
                     checked = showSniffer,
                     onClick = {
-                        showSniffer = !showSniffer
-                        preferences.showSnifferButton = showSniffer
+                        preferences.showSnifferButton = !showSniffer
                     },
                 )
             }
@@ -919,10 +918,10 @@ fun AdvancedSettingsScreen(onBack: () -> Unit) {
                     title = stringResource(R.string.web_page_debug),
                     checked = webPageDebug,
                     onClick = {
-                        webPageDebug = !webPageDebug
-                        preferences.webPageDebug = webPageDebug
+                        val next = !webPageDebug
+                        preferences.webPageDebug = next
                         GeneratedDocumentState.mark(GeneratedDocumentState.PAGE_SETTINGS)
-                        if (webPageDebug) showDebugInfoDialog = true
+                        if (next) showDebugInfoDialog = true
                     },
                 )
             }
@@ -932,9 +931,9 @@ fun AdvancedSettingsScreen(onBack: () -> Unit) {
                         title = stringResource(R.string.disable_predictive_back_gesture),
                         checked = disablePredictive,
                         onClick = {
-                            disablePredictive = !disablePredictive
-                            preferences.disablePredictiveBack = disablePredictive
-                            themeState?.disablePredictiveBack = disablePredictive
+                            val next = !disablePredictive
+                            preferences.disablePredictiveBack = next
+                            themeState?.disablePredictiveBack = next
                         },
                     )
                 }
@@ -945,8 +944,7 @@ fun AdvancedSettingsScreen(onBack: () -> Unit) {
                     summary = stringResource(R.string.disable_custom_tabs_description),
                     checked = disableCustomTabs,
                     onClick = {
-                        disableCustomTabs = !disableCustomTabs
-                        preferences.disableCustomTabs = disableCustomTabs
+                        preferences.disableCustomTabs = !disableCustomTabs
                     },
                 )
             }
@@ -956,8 +954,7 @@ fun AdvancedSettingsScreen(onBack: () -> Unit) {
                     summary = stringResource(R.string.title_disable_safe_browsing_description),
                     checked = disableSafeBrowsing,
                     onClick = {
-                        disableSafeBrowsing = !disableSafeBrowsing
-                        preferences.safeBrowsing = !disableSafeBrowsing
+                        preferences.safeBrowsing = disableSafeBrowsing
                         GeneratedDocumentState.mark(GeneratedDocumentState.PAGE_SETTINGS)
                     },
                 )
@@ -967,7 +964,7 @@ fun AdvancedSettingsScreen(onBack: () -> Unit) {
                     title = stringResource(R.string.title_ignore_ssl_warnings),
                     summary = stringResource(R.string.title_ignore_ssl_warnings_description),
                     onClick = {
-                        if (preferences.ignoredSslWarning.isNotEmpty()) {
+                        if (settings.ignoredSslWarning.isNotEmpty()) {
                             navigator.push(ViaRoute.SslWarningsSettings)
                         } else {
                             showSslConfirmDialog = true
@@ -1014,7 +1011,8 @@ fun AdvancedSettingsScreen(onBack: () -> Unit) {
 fun SslWarningsSettingsScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val preferences = remember(context) { BrowserPreferences(context) }
-    var ignored by remember { mutableStateOf(preferences.ignoredSslWarning) }
+    val settings by preferences.flow.collectAsState()
+    val ignored = settings.ignoredSslWarning
     var showHelp by remember { mutableStateOf(false) }
 
     val items = remember {
@@ -1041,8 +1039,7 @@ fun SslWarningsSettingsScreen(onBack: () -> Unit) {
                     title = stringResource(labelRes),
                     checked = warningType in ignored,
                     onClick = {
-                        ignored = if (warningType in ignored) ignored - warningType else ignored + warningType
-                        preferences.ignoredSslWarning = ignored
+                        preferences.ignoredSslWarning = if (warningType in ignored) ignored - warningType else ignored + warningType
                     },
                 )
             }
@@ -1207,9 +1204,10 @@ fun TabSettingsScreen(onBack: () -> Unit) {
     val resources = LocalResources.current
     val toast = LocalViaToast.current
     val preferences = remember(context) { BrowserPreferences(context) }
+    val settings by preferences.flow.collectAsState()
     val restoreChoices = RestoreTabsMode.entries
-    var restoreMode by remember { mutableStateOf(preferences.restoreClosedTabs) }
-    var undoClose by remember { mutableStateOf(preferences.showUndoCloseTab) }
+    val restoreMode = settings.restoreClosedTabs
+    val undoClose = settings.appFlags and AppFlags.SHOW_UNDO_CLOSE_TAB != 0
     var showRestoreDialog by remember { mutableStateOf(false) }
 
     val restoreLabels = listOf(
@@ -1233,8 +1231,7 @@ fun TabSettingsScreen(onBack: () -> Unit) {
                     summary = stringResource(R.string.show_toast_to_undo_closing_tab_description),
                     checked = undoClose,
                     onClick = {
-                        undoClose = !undoClose
-                        preferences.showUndoCloseTab = undoClose
+                        preferences.showUndoCloseTab = !undoClose
                     },
                 )
             }
@@ -1249,7 +1246,6 @@ fun TabSettingsScreen(onBack: () -> Unit) {
             selectedSingleChoice = restoreChoices.indexOf(restoreMode).coerceAtLeast(0),
             onSingleChoiceSelect = { which ->
                 val chosen = restoreChoices.getOrNull(which) ?: return@ViaAlertDialog
-                restoreMode = chosen
                 preferences.restoreClosedTabs = chosen
                 if (chosen != RestoreTabsMode.NEVER) toast.show(resources.getString(R.string.restore_tabs_hint_settings))
             },

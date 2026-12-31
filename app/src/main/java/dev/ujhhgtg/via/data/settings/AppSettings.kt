@@ -69,6 +69,7 @@ data class AppSettings(
     val login: Boolean = false,
     val forceDarkPages: Boolean = true,
     val disableHomeBackgroundDimming: Boolean = false,
+    val dynamicColor: Boolean = false,
     @Serializable(with = SearchProviderIdSetSerializer::class)
     val searchToolBarDisabled: Set<SearchProviderId> = emptySet(),
     @Serializable(with = SearchProviderIdListSerializer::class)

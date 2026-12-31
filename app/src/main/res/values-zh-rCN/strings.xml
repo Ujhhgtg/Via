@@ -1102,4 +1102,7 @@
     <string name="script_deleted">已删除脚本</string>
     <string name="font_deleted">已删除字体</string>
     <string name="skin_deleted">已删除皮肤</string>
+    <string name="dynamic_wallpaper_color">动态壁纸取色</string>
+    <string name="dynamic_wallpaper_color_description">根据系统壁纸提取主题配色</string>
+    <string name="dynamic_wallpaper_color_unsupported">需要 Android 12 及以上系统</string>
 </resources>

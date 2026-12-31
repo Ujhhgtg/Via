@@ -284,12 +284,13 @@ fun ViaSlider(
         },
         track = { state ->
             val accent = ViaTheme.colors.accent
+            val trackColor = ViaTheme.colors.controlStroke
             // Material measures the track between thumb centers. Via draws it to both outer edges.
             Box(Modifier.fillMaxWidth().height(3.dp).drawBehind {
                 val radius = CornerRadius(size.height / 2)
                 val inset = 6.dp.toPx()
                 val width = size.width + 2 * inset
-                drawRoundRect(Color(0x40808080), Offset(-inset, 0f), Size(width, size.height), radius)
+                drawRoundRect(trackColor, Offset(-inset, 0f), Size(width, size.height), radius)
                 val fraction = (state.value - valueRange.start) / (valueRange.endInclusive - valueRange.start).coerceAtLeast(0.001f)
                 val fill = width * fraction.coerceIn(0f, 1f)
                 val start = if (layoutDirection == LayoutDirection.Rtl) width - fill else 0f

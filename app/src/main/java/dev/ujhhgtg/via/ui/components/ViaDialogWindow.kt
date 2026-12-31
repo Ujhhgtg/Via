@@ -22,6 +22,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCompositionContext
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalDensity
@@ -45,7 +46,6 @@ import dev.ujhhgtg.via.R
 import dev.ujhhgtg.via.data.BrowserPreferences
 import dev.ujhhgtg.via.ui.theme.ViaDimensions
 import dev.ujhhgtg.via.ui.theme.ViaTheme
-import dev.ujhhgtg.via.ui.theme.viaColors
 import java.util.function.Consumer
 
 private class ViaComponentDialog(
@@ -94,6 +94,8 @@ internal fun ViaWindow(
     val density = LocalDensity.current
     val parentComposition = rememberCompositionContext()
     val isDark = ViaTheme.isDark
+    val dialogColor = ViaTheme.colors.dialog
+    val strokeColor = ViaTheme.colors.controlStroke
     val currentOnDismiss by rememberUpdatedState(onDismissRequest)
     val currentContent by rememberUpdatedState(content)
     val edgeMarginPx = with(density) { edgeMargin.roundToPx() }
@@ -138,7 +140,7 @@ internal fun ViaWindow(
         dialog.window?.decorView?.translationY = decorTranslationY
     }
 
-    DisposableEffect(dialog, isDark, blurMode, anchor, edgeMarginPx, menuGravity, windowWidthPx) {
+    DisposableEffect(dialog, isDark, dialogColor, strokeColor, blurMode, anchor, edgeMarginPx, menuGravity, windowWidthPx) {
         val activity = hostView.context.findActivity()
         val window = dialog.window
         var cleanupBlur: (() -> Unit)? = null
@@ -151,7 +153,7 @@ internal fun ViaWindow(
             composeView.layoutParams = ViewGroup.LayoutParams(targetChildWidth, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
         if (window != null) {
-            val background = createDialogBackground(hostView.context, isDark)
+            val background = createDialogBackground(hostView.context, dialogColor, strokeColor)
             window.setBackgroundDrawable(background)
 
             window.setSoftInputMode(LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
@@ -251,15 +253,14 @@ private fun configureWindowLayout(
     window.setLayout(attrs.width, attrs.height)
 }
 
-private fun createDialogBackground(context: Context, isDark: Boolean): GradientDrawable {
+private fun createDialogBackground(context: Context, dialogColor: Color, strokeColor: Color): GradientDrawable {
     val density = context.resources.displayMetrics.density
     val strokePx = (1f * density + 0.5f).toInt().coerceAtLeast(1)
-    val colors = viaColors(isDark)
     return GradientDrawable().apply {
         shape = GradientDrawable.RECTANGLE
         cornerRadius = ViaDimensions.CornerRadius.value * density
-        setColor(colors.dialog.toArgb())
-        setStroke(strokePx, colors.controlStroke.toArgb())
+        setColor(dialogColor.toArgb())
+        setStroke(strokePx, strokeColor.toArgb())
         setPadding(1, strokePx, 1, strokePx)
     }
 }

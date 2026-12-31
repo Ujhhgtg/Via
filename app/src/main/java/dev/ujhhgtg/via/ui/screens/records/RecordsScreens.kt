@@ -208,7 +208,7 @@ internal fun ViaRecordsSearchPill(
             .fillMaxWidth()
             .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = bottomMargin)
             .clip(RoundedCornerShape(ViaDimensions.CornerRadius))
-            .background(Color(0x20808080))
+            .background(ViaTheme.colors.pillBackground)
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

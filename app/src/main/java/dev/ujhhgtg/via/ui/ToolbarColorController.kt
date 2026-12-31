@@ -8,8 +8,6 @@ import androidx.compose.ui.graphics.toArgb
 import dev.ujhhgtg.via.data.BrowserPreferences
 import dev.ujhhgtg.via.data.settings.AppFlags
 import dev.ujhhgtg.via.home.HomeDesign
-import dev.ujhhgtg.via.ui.theme.DarkViaColors
-import dev.ujhhgtg.via.ui.theme.LightViaColors
 import dev.ujhhgtg.via.ui.theme.viaColors
 import java.lang.ref.WeakReference
 
@@ -115,21 +113,18 @@ internal class ToolbarColorController(
         val light = !night && if (color == 0 && design and HomeDesign.BG_LIGHT_OVERRIDE != 0) {
             design and HomeDesign.BG_LIGHT_VALUE != 0
         } else isLight(if (color == 0) configuredBackgroundColor() else color)
-        val textColor = when {
-            night -> DarkViaColors.primaryText.toArgb()
-            light -> LightViaColors.primaryText.toArgb()
-            else -> Color.WHITE
+        val themeColors = when {
+            night -> context.viaColors(true)
+            light -> context.viaColors(false)
+            else -> null
         }
-        val iconColor = when {
-            night -> DarkViaColors.subtle.toArgb()
-            light -> LightViaColors.subtle.toArgb()
-            else -> Color.WHITE
-        }
+        val textColor = themeColors?.primaryText?.toArgb() ?: Color.WHITE
+        val iconColor = themeColors?.subtle?.toArgb() ?: Color.WHITE
         val opacity = if (night && !defaultBackground) preferences.nightFilter.coerceIn(0, 255) else 0
         return Controls(iconColor, textColor, Color.argb(opacity, 0, 0, 0), light)
     }
 
-    private fun defaultColor(): Int = viaColors(isNight()).background.toArgb()
+    private fun defaultColor(): Int = context.viaColors(isNight()).background.toArgb()
 
     private fun configuredBackgroundColor(): Int = preferences.urlBarColor.takeIf { it < 0 } ?: -1
 
