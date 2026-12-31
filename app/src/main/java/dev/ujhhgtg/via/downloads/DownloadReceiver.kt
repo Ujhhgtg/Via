@@ -10,6 +10,6 @@ class DownloadReceiver : BroadcastReceiver() {
         val action = intent.action ?: return
         if (action !in setOf(DownloadService.ACTION_PAUSE, DownloadService.ACTION_RESUME,
                 DownloadService.ACTION_REDOWNLOAD, DownloadService.ACTION_PAUSE_ALL, DownloadService.ACTION_RESUME_ALL)) return
-        runCatching { context.startService(DownloadService.intent(context.applicationContext, action, intent.getLongExtra(DownloadService.EXTRA_ID, 0))) }
+        runCatching { DownloadService.start(context.applicationContext, action, intent.getLongExtra(DownloadService.EXTRA_ID, 0)) }
     }
 }

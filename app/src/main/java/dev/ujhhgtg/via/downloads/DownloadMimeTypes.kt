@@ -111,10 +111,10 @@ object DownloadMimeTypes {
     fun extension(mime: String?): String? {
         if (mime.isNullOrEmpty()) return null
         return entries.firstOrNull { it.second.equals(mime, true) }?.first
-            ?: MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)
+            ?: MimeTypeMap.getSingleton()?.getExtensionFromMimeType(mime)
     }
     fun mime(extension: String, fallback: String? = null): String? =
         entries.firstOrNull { it.first == extension.lowercase(Locale.ROOT) }?.second
-            ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension.lowercase(Locale.ROOT)) ?: fallback
+            ?: MimeTypeMap.getSingleton()?.getMimeTypeFromExtension(extension.lowercase(Locale.ROOT)) ?: fallback
     fun known(extension: String): Boolean = entries.any { it.first.equals(extension, true) }
 }

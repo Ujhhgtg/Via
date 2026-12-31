@@ -8,8 +8,8 @@ import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import androidx.core.net.toUri
+import java.io.ByteArrayOutputStream
 import java.io.File
-import java.net.URLDecoder
 
 /** Filename policy l5.b and destination creation z8.b1.c/t/u. */
 object DownloadFiles {
@@ -17,13 +17,18 @@ object DownloadFiles {
 
     fun name(url: String, disposition: String?, mime: String?): String {
         val fromHeader = disposition?.let(::dispositionName)
-        var result = fromHeader ?: url.substringBefore('?').takeUnless { it.endsWith('/') }
-            ?.takeIf { it.lastIndexOf('/') >= 0 }?.substringAfterLast('/') ?: "downloadfile"
-        if (result.contains('%')) result = decode(result)
-        result = result.replace('/', '_')
+        var result = fromHeader ?: run {
+            val cleaned = url.substringBefore('#').substringBefore('?')
+            val afterScheme = cleaned.indexOf("://").let { if (it >= 0) cleaned.substring(it + 3) else cleaned }
+            val slash = afterScheme.lastIndexOf('/')
+            val segment = if (slash >= 0 && slash < afterScheme.lastIndex) afterScheme.substring(slash + 1) else null
+            segment?.let(::decodePercent) ?: "downloadfile"
+        }
+        result = result.replace('/', '_').replace('\\', '_').replace("\r", "").replace("\n", "").trim()
+        if (result.isEmpty() || result == "." || result == "..") result = "downloadfile"
         val dot = result.lastIndexOf('.')
         val extension = DownloadMimeTypes.extension(mime)
-        if (dot < 0) {
+        if (dot <= 0) {
             val suffix = extension ?: if (mime?.startsWith("image/") == true) "png" else null
             if (!suffix.isNullOrEmpty() && !suffix.equals("bin", true)) result += ".$suffix"
         } else if (fromHeader == null && !DownloadMimeTypes.known(result.substring(dot + 1)) &&
@@ -32,23 +37,70 @@ object DownloadFiles {
     }
 
     fun dispositionName(value: String): String? {
-        var start = value.indexOf("filename*=")
-        if (start < 0) start = value.indexOf("filename")
-        if (start < 0) return null
-        var result = value.substring(start).substringBefore(';').trim()
-        val equals = result.indexOf('=')
-        if (equals > 0) {
-            result = result.substring(equals + 1).trim()
-            val charset = result.indexOf("''")
-            if (charset > 0) result = result.substring(charset + 2).trim()
-            val spaced = result.indexOf("' '")
-            if (spaced > 0) result = result.substring(spaced + 3).trim()
+        var extended: String? = null
+        var basic: String? = null
+        var i = 0
+        val n = value.length
+        while (i < n) {
+            while (i < n && (value[i] == ';' || value[i].isWhitespace())) i++
+            if (i >= n) break
+            val nameStart = i
+            while (i < n && value[i] != '=' && value[i] != ';') i++
+            val paramName = value.substring(nameStart, i).trim()
+            if (i >= n || value[i] == ';') { i++; continue }
+            i++
+            while (i < n && value[i].isWhitespace()) i++
+            val rawValue = if (i < n && value[i] == '"') {
+                i++
+                val sb = StringBuilder()
+                while (i < n && value[i] != '"') {
+                    if (value[i] == '\\' && i + 1 < n) i++
+                    sb.append(value[i++])
+                }
+                if (i < n && value[i] == '"') i++
+                while (i < n && value[i] != ';') i++
+                sb.toString()
+            } else {
+                val valStart = i
+                while (i < n && value[i] != ';') i++
+                value.substring(valStart, i).trim().trim('"', '\'')
+            }
+            if (paramName.equals("filename*", ignoreCase = true) && extended == null) {
+                var decoded = rawValue
+                val firstQuote = decoded.indexOf('\'')
+                val secondQuote = if (firstQuote >= 0) decoded.indexOf('\'', firstQuote + 1) else -1
+                if (secondQuote >= 0) decoded = decoded.substring(secondQuote + 1).trim()
+                decoded = decodePercent(decoded.trim('"', '\''))
+                if (decoded.isNotEmpty()) extended = decoded
+            } else if (paramName.equals("filename", ignoreCase = true) && basic == null) {
+                val cleaned = rawValue.trim('"', '\'')
+                val decoded = if ('%' in cleaned) decodePercent(cleaned) else cleaned
+                if (decoded.isNotEmpty()) basic = decoded
+            }
         }
-        result = result.trim('"', '\'')
-        return result.takeIf { it.isNotEmpty() }?.let { if (it.indexOf('%') > 0) decode(it) else it }
+        return extended ?: basic
     }
 
-    private fun decode(value: String): String = runCatching { URLDecoder.decode(value, "UTF-8") }.getOrDefault(value)
+    private fun decodePercent(value: String): String {
+        if ('%' !in value) return value
+        val out = ByteArrayOutputStream(value.length)
+        var i = 0
+        while (i < value.length) {
+            val ch = value[i]
+            if (ch == '%' && i + 2 < value.length) {
+                val hi = Character.digit(value[i + 1], 16)
+                val lo = Character.digit(value[i + 2], 16)
+                if (hi >= 0 && lo >= 0) {
+                    out.write((hi shl 4) or lo)
+                    i += 3
+                    continue
+                }
+            }
+            out.write(ch.toString().toByteArray(Charsets.UTF_8))
+            i++
+        }
+        return out.toString(Charsets.UTF_8.name())
+    }
 
     fun create(context: Context, directory: String, filename: String, mime: String?): Destination {
         val name = filename.replace('/', '_').ifBlank { "downloadfile" }

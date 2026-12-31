@@ -118,9 +118,10 @@ internal object DownloadStreamRegistry {
             while (true) {
                 checkStopped()
                 if (entry.closed) throw IOException("Download stream was cancelled")
+                val completed = entry.ready.isCompleted
                 val available = entry.downloaded - position
                 if (available > 0) return input.read(buffer, 0, minOf(buffer.size.toLong(), available).toInt())
-                if (entry.ready.isCompleted) {
+                if (completed) {
                     entry.ready.await().getOrThrow()
                     return -1
                 }

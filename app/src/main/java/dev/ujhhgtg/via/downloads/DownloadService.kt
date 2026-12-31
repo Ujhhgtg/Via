@@ -93,7 +93,7 @@ class DownloadService : Service() {
                 .setProgress(100, if (record.totalSize > 0) (record.downloadedSize.toFloat() / record.totalSize.toFloat() * 100f).toInt() else 50, record.totalSize <= 0)
             // Waiting-network (95) is active in g5.b.d, hence its action is still Pause.
             val action = if (record.isActive) ACTION_PAUSE else ACTION_RESUME
-            val pending = PendingIntent.getBroadcast(this, 0, Intent(this, DownloadReceiver::class.java)
+            val pending = PendingIntent.getBroadcast(this, notificationId(record.id), Intent(this, DownloadReceiver::class.java)
                 .setAction(action).putExtra(EXTRA_ID, record.id), pendingFlags())
             @Suppress("DEPRECATION")
             notification.addAction(if (record.isActive) R.drawable.notification_pause else R.drawable.notification_play,
@@ -108,7 +108,7 @@ class DownloadService : Service() {
     }
 
     private fun completedPending(record: DownloadRecord): PendingIntent =
-        DownloadFiles.openIntent(this, record)?.let { PendingIntent.getActivity(this, 0, it, pendingFlags()) } ?: browserPending()
+        DownloadFiles.openIntent(this, record)?.let { PendingIntent.getActivity(this, notificationId(record.id), it, pendingFlags()) } ?: browserPending()
 
     companion object {
         const val ACTION_PAUSE = "dev.ujhhgtg.via.receiver.DownloadReceiver.PAUSE"

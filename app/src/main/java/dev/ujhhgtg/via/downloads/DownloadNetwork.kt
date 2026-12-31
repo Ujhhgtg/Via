@@ -53,16 +53,22 @@ internal object DownloadNetwork {
 
     /** l5.b.f: total after '/', or the inclusive returned range when its total is '*'. */
     fun contentRangeLength(value: String?): Long {
-        if (value.isNullOrEmpty()) return -1
-        val range = value.substring(6)
+        if (value.isNullOrBlank()) return -1
+        val trimmed = value.trim()
+        if (!trimmed.startsWith("bytes ", ignoreCase = true)) return -1
+        val range = trimmed.substring(6).trim()
+        if (range.isEmpty()) return -1
         val slash = range.indexOf('/')
-        val dash = range.indexOf('-')
-        if (slash > 0 && range.substring(slash + 1) != "*") return range.substring(slash + 1).toLongOrNull() ?: -1
-        if (!"*".startsWith(range) && dash > 0) {
-            val first = range.substring(0, dash).toLongOrNull() ?: -1
-            val last = (if (slash > 0) range.substring(dash + 1, slash) else range.substring(dash + 1)).toLongOrNull() ?: -1
-            return (last - first + 1).takeIf { it >= 0 } ?: -1
+        if (slash >= 0) {
+            val totalPart = range.substring(slash + 1).trim()
+            if (totalPart != "*") return totalPart.toLongOrNull()?.takeIf { it >= 0 } ?: -1
         }
-        return -1
+        val span = (if (slash >= 0) range.substring(0, slash) else range).trim()
+        if (span == "*") return -1
+        val dash = span.indexOf('-')
+        if (dash <= 0) return -1
+        val first = span.substring(0, dash).trim().toLongOrNull() ?: return -1
+        val last = span.substring(dash + 1).trim().toLongOrNull() ?: return -1
+        return if (first >= 0 && last >= first) last - first + 1 else -1
     }
 }

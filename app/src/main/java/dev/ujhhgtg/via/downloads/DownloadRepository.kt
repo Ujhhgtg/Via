@@ -7,6 +7,14 @@ import dev.ujhhgtg.via.data.db.DownloadTaskEntity
 import dev.ujhhgtg.via.data.db.ViaDatabase
 import org.json.JSONObject
 
+internal interface DownloadChunkStore {
+    fun chunks(taskId: Long): List<DownloadChunk>
+    fun createChunks(chunks: List<DownloadChunk>): List<DownloadChunk>
+    fun clearChunks(id: Long): Boolean
+    fun resetChunks(id: Long): Boolean
+    fun saveChunk(chunk: DownloadChunk): Boolean
+}
+
 /** Persistent downloader store backed by the unified Room [ViaDatabase]. */
 class DownloadRepository(context: Context) {
     private val room = ViaDatabase.get(context.applicationContext)
@@ -52,6 +60,14 @@ class DownloadRepository(context: Context) {
     }
 
     internal fun saveChunk(chunk: DownloadChunk) = dao.updateChunkDownloaded(chunk.id, chunk.downloaded) > 0
+
+    internal fun asChunkStore(): DownloadChunkStore = object : DownloadChunkStore {
+        override fun chunks(taskId: Long) = this@DownloadRepository.chunks(taskId)
+        override fun createChunks(chunks: List<DownloadChunk>) = this@DownloadRepository.createChunks(chunks)
+        override fun clearChunks(id: Long) = this@DownloadRepository.clearChunks(id)
+        override fun resetChunks(id: Long) = this@DownloadRepository.resetChunks(id)
+        override fun saveChunk(chunk: DownloadChunk) = this@DownloadRepository.saveChunk(chunk)
+    }
     fun close() { chunkCache.clear() }
 
     private fun now() = System.currentTimeMillis() / 1000

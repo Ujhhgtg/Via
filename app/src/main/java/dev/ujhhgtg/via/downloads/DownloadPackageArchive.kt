@@ -67,8 +67,10 @@ internal object DownloadPackageArchive {
 
     internal suspend fun kind(archive: ZipFile): Kind {
         archive.getEntry(MANIFEST)?.let { entry ->
-            archive.getInputStream(entry).use(::manifest)
-            return Kind.APK
+            try {
+                archive.getInputStream(entry).use(::manifest)
+                return Kind.APK
+            } catch (_: IOException) { /* Plain-text or non-APK AndroidManifest.xml at archive root. */ }
         }
         for (entry in archive.entries()) {
             currentCoroutineContext().ensureActive()

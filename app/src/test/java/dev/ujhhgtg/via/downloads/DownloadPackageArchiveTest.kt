@@ -42,6 +42,13 @@ class DownloadPackageArchiveTest {
         withArchive(zip(mapOf("file.apk" to document))) { assertEquals(DownloadPackageArchive.Kind.OTHER, DownloadPackageArchive.kind(it)) }
     }
 
+    @Test fun zipWithPlainTextAndroidManifestAtRootIsClassifiedAsOther() = runBlocking {
+        val sourceRepo = zip(mapOf("AndroidManifest.xml" to "<manifest package=\"com.example.app\"/>".toByteArray()))
+        withArchive(sourceRepo) {
+            assertEquals(DownloadPackageArchive.Kind.OTHER, DownloadPackageArchive.kind(it))
+        }
+    }
+
     @Test fun malformedNestedZipDoesNotHideALaterValidApk() = runBlocking {
         val apk = zip(mapOf("AndroidManifest.xml" to BinaryManifestFixture.create()))
         withArchive(zip(mapOf("broken.data" to byteArrayOf(0x50, 0x4b, 3, 4, 0), "valid.data" to apk))) {
