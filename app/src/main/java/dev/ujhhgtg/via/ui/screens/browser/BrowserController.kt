@@ -846,7 +846,7 @@ class BrowserController(
                 scheduleSessionPersist(800L)
             }
             override fun onTabSelected(from: Int, to: Int) {
-                dismissBrowserOverlay()
+                if (activeOverlay != BrowserOverlayState.TabSheet) dismissBrowserOverlay()
                 syncTabsSnapshot()
                 scheduleSessionPersist(800L)
             }
@@ -1384,6 +1384,7 @@ class BrowserController(
     }
 
     fun onTabStripSelect(index: Int) {
+        dismissBrowserOverlay()
         tabs.selectAt(index)
         attachSelected()
     }
@@ -1550,12 +1551,7 @@ class BrowserController(
     }
 
     fun onTabSheetMenuAction(position: Int, action: TabMenuAction) {
-        val selectedIndex = tabs.indexOf(current())
-        if (action == TabMenuAction.CLOSE_ALL ||
-            (action == TabMenuAction.CLOSE_OTHER && position != selectedIndex) ||
-            (action == TabMenuAction.CLOSE_RIGHT && selectedIndex > position) ||
-            (action == TabMenuAction.CLOSE_LEFT && selectedIndex < position)
-        ) {
+        if (action == TabMenuAction.CLOSE_ALL) {
             dismissBrowserOverlay()
         }
         when (action) {
@@ -2251,6 +2247,7 @@ class BrowserController(
             BrowserAction.HISTORY -> showHistory()
             BrowserAction.CLOSE_TAB -> current()?.let(::closeTab)
             BrowserAction.PREVIOUS_TAB, BrowserAction.NEXT_TAB -> if (tabs.size > 0) {
+                dismissBrowserOverlay()
                 val index = tabs.all.indexOf(current())
                 tabs.selectAt((index + if (action == BrowserAction.PREVIOUS_TAB) tabs.size - 1 else 1) % tabs.size)
                 attachSelected()

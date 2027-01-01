@@ -102,4 +102,15 @@ class BrowserTabTest {
         assertEquals(UrlResolver.HOME, tab.requestedUrl)
         assertEquals(UrlResolver.HOME, tab.url)
     }
+
+    @Test fun closingSelectedTabSelectsPreviousOrNextFallback() {
+        // [10, 20, 30] closing middle (20 at index 1) -> previous (10)
+        assertEquals(10L, TabController.nextSelectedTabIdAfterClose(listOf(10L, 30L), closedIndex = 1))
+        // [10, 20, 30] closing last (30 at index 2) -> previous (20)
+        assertEquals(20L, TabController.nextSelectedTabIdAfterClose(listOf(10L, 20L), closedIndex = 2))
+        // [10, 20, 30] closing first (10 at index 0) -> next (20)
+        assertEquals(20L, TabController.nextSelectedTabIdAfterClose(listOf(20L, 30L), closedIndex = 0))
+        // [10] closing only tab -> none
+        assertNull(TabController.nextSelectedTabIdAfterClose(emptyList(), closedIndex = 0))
+    }
 }

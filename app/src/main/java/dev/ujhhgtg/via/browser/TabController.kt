@@ -443,7 +443,9 @@ class TabController(
         val wasSelected = selectedId == id
         tabs.remove(id)
         destroyTab(tab)
-        if (selectedId == id) selectedId = tabs.keys.lastOrNull()
+        if (wasSelected) {
+            selectedId = nextSelectedTabIdAfterClose(tabs.keys.toList(), index)
+        }
         selectedId?.let { controllers[it] }?.activate()
         if (wasSelected) {
             // o4.c.b re-selects through j(), which fires the r4.f Y event
@@ -963,5 +965,8 @@ class TabController(
         private const val KEY_SELECTED = "selected_tab"
         private const val KEY_TAB_PREFIX = "tab_"
         private const val KEY_ORIGINAL_SESSION = "original_session"
+
+        internal fun nextSelectedTabIdAfterClose(remainingIds: List<Long>, closedIndex: Int): Long? =
+            remainingIds.getOrNull((closedIndex - 1).coerceAtLeast(0))
     }
 }
