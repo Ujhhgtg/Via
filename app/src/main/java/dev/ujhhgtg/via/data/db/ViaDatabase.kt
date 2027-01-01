@@ -29,7 +29,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         SyncConfigEntity::class,
     ],
     version = 2,
-    exportSchema = false,
+    exportSchema = true,
 )
 abstract class ViaDatabase : RoomDatabase() {
     abstract fun bookmarkDao(): BookmarkDao

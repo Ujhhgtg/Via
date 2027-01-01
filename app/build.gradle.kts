@@ -3,6 +3,7 @@ plugins {
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
+    alias(libs.plugins.androidx.room)
     alias(libs.plugins.aboutlibraries.android)
 }
 
@@ -144,4 +145,8 @@ aboutLibraries {
         // Custom definitions for bundled web assets that are not Gradle dependencies
         configPath = file("config")
     }
+}
+
+room {
+    schemaDirectory("$projectDir/schemas")
 }
