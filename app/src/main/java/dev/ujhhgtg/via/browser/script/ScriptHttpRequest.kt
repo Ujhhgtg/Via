@@ -183,7 +183,10 @@ class ScriptHttpRequest(view: EnginePage, details: String, private val reply: ((
                         var filled = 0
                         while (true) {
                             val count = channel.readAvailable(chunkBuffer, filled, BASE64_CHUNK_BYTES - filled)
-                            if (count <= 0) break
+                            if (count <= 0) {
+                                channel.closedCause?.let { throw it }
+                                break
+                            }
                             loaded += count
                             if (loaded > MAX_RESPONSE) throw ResponseTooLarge()
                             filled += count

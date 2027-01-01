@@ -330,9 +330,17 @@ internal class DownloadTransfer(
         }
         while (true) {
             checkStopped()
-            val count = try { input.readAvailable(buffer) }
-                catch (failure: SocketTimeoutException) { throw DownloadFailure(23, failure) }
-                catch (failure: IOException) { throw DownloadFailure(20, failure) }
+            val count = try {
+                // Ktor 3's ByteReadChannel.readAvailable returns -1 immediately when isClosedForRead
+                // becomes true due to a producer failure without rethrowing closedCause.
+                input.readAvailable(buffer).also {
+                    if (it == -1) input.closedCause?.let { cause -> throw cause }
+                }
+            } catch (failure: SocketTimeoutException) {
+                throw DownloadFailure(23, failure)
+            } catch (failure: IOException) {
+                throw DownloadFailure(20, failure)
+            }
             if (count == -1) break
             val toWrite = if (chunk.length > 0) minOf(count.toLong(), chunk.length - chunk.downloaded).toInt() else count
             if (toWrite > 0) {

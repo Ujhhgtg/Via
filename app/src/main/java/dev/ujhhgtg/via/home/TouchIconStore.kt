@@ -22,7 +22,14 @@ internal object TouchIconStore {
         val downloaded = try {
             httpClient.prepareGet(iconUrl).execute { response ->
                 if (response.status != HttpStatusCode.OK) false
-                else { file.outputStream().use { output -> response.bodyAsChannel().copyTo(output) }; true }
+                else {
+                    file.outputStream().use { output ->
+                        val channel = response.bodyAsChannel()
+                        channel.copyTo(output)
+                        channel.closedCause?.let { throw it }
+                    }
+                    true
+                }
             }
         } catch (error: CancellationException) { file.delete(); throw error }
         catch (error: Exception) {

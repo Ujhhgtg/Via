@@ -278,7 +278,7 @@ class DownloadTransferTest {
     }
 
     @Test fun nonResumableRetryTruncatesPartialPreviousAttempt() = runBlocking {
-        val firstPartial = ByteArray(80 * 1024) { 0x5A }
+        val firstPartial = ByteArray(128 * 1024) { 0x5A }
         val finalPayload = ByteArray(48 * 1024) { (it % 127).toByte() }
         val attempt = AtomicInteger(0)
         val client = mockClient { request ->
@@ -304,6 +304,59 @@ class DownloadTransferTest {
                     id = 6,
                     name = "retry.zip",
                     url = "https://example.com/retry.zip",
+                    mimeType = "application/zip",
+                    totalSize = -1,
+                    chunks = 1,
+                    flags = 2, // probed, non-resumable
+                ),
+                repository = MemoryChunkStore(),
+                control = DownloadControl(),
+                update = { _, _ -> },
+                httpClient = client,
+                isNetworkAvailable = { true },
+                cookieProvider = { null },
+                openOutput = { FileOutput(destination) },
+                timeMillis = { 100L },
+            ).run()
+
+            assertEquals(DownloadState.COMPLETE, result.state)
+            assertEquals(2, attempt.get())
+            assertEquals(finalPayload.size.toLong(), result.downloadedSize)
+            assertEquals(finalPayload.size.toLong(), result.totalSize)
+            assertArrayEquals(finalPayload, destination.readBytes())
+        } finally {
+            client.close()
+            destination.delete()
+        }
+    }
+
+    @Test fun smallBufferedStreamingFailureDoesNotCompleteSilently() = runBlocking {
+        val firstPartial = ByteArray(1024) { 0x33 }
+        val finalPayload = ByteArray(2048) { (it % 113).toByte() }
+        val attempt = AtomicInteger(0)
+        val client = mockClient { request ->
+            val body = if (attempt.incrementAndGet() == 1) {
+                failingStreamingBody(firstPartial, "application/zip")
+            } else {
+                streamingBody(finalPayload, "application/zip")
+            }
+            Response.Builder()
+                .request(request)
+                .protocol(Protocol.HTTP_2)
+                .code(200)
+                .message("OK")
+                .header("Content-Type", "application/zip")
+                .body(body)
+                .build()
+        }
+        val destination = File.createTempFile("via-transfer-small-fail-", ".zip")
+        try {
+            val result = DownloadTransfer(
+                context = null,
+                initial = DownloadRecord(
+                    id = 12,
+                    name = "small-retry.zip",
+                    url = "https://example.com/small-retry.zip",
                     mimeType = "application/zip",
                     totalSize = -1,
                     chunks = 1,

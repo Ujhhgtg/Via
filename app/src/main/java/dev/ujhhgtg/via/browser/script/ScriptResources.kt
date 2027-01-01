@@ -144,7 +144,9 @@ class ScriptResources(private val directory: File) {
                 if (response.status != HttpStatusCode.OK) false
                 else {
                     FileOutputStream(target).use { output ->
-                        response.bodyAsChannel().copyTo(output)
+                        val channel = response.bodyAsChannel()
+                        channel.copyTo(output)
+                        channel.closedCause?.let { throw it }
                         runCatching { output.fd.sync() }
                     }
                     true
