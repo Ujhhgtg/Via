@@ -73,8 +73,14 @@ jobs:
         # AGP then auto-installs the compileSdk platform (37) on first build.
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
 
-      - name: Run unit tests (both engines)
-        run: gradle :app:testWebviewDebugUnitTest :app:testGeckoDebugUnitTest
+      - name: Run unit tests for all engines
+        run: >-
+          gradle :app:testWebviewDebugUnitTest :app:testGeckoDebugUnitTest :app:testChromiumDebugUnitTest
+          :engine-api:testDebugUnitTest :engine-webview:testDebugUnitTest
+          :engine-gecko:testDebugUnitTest :engine-chromium:testDebugUnitTest
+
+      - name: Test Chrome Web Store integration
+        run: node --test engine-chromium/src/test/js/chrome-store.test.mjs
 
       - name: Decode release keystore
         run: |
@@ -84,19 +90,20 @@ jobs:
             exit 1
           }
 
-      - name: Build release APKs (both engines)
+      - name: Build release APKs
         env:
           ANDROID_KEYSTORE_FILE: ${{ runner.temp }}/via-keystore.jks
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: gradle :app:assembleRelease
+        run: gradle :app:assembleRelease --max-workers=2
 
       - name: Stage APKs & generate SHA256SUMS
         run: |
           mkdir -p dist
           cp app/build/outputs/apk/webview/release/*.apk dist/
           cp app/build/outputs/apk/gecko/release/*.apk dist/
+          cp app/build/outputs/apk/chromium/release/*.apk dist/
           (cd dist && sha256sum *.apk > SHA256SUMS && sha256sum -c SHA256SUMS)
 
       - name: Publish GitHub Release
