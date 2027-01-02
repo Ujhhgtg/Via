@@ -51,7 +51,7 @@ jobs:
 
       - name: Run unit tests for all engines
         run: >-
-          gradle :app:testWebviewDebugUnitTest :app:testGeckoDebugUnitTest :app:testChromiumDebugUnitTest
+          gradle --max-workers=2 :app:testWebviewDebugUnitTest :app:testGeckoDebugUnitTest :app:testChromiumDebugUnitTest
           :engine-api:testDebugUnitTest :engine-webview:testDebugUnitTest
           :engine-gecko:testDebugUnitTest :engine-chromium:testDebugUnitTest
 
