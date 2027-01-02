@@ -55,6 +55,14 @@ internal object GeckoExtensions : ExtensionManager {
 
     override var ui: ExtensionUi? = null
 
+    override val storeInfo = dev.ujhhgtg.via.engine.ExtensionStoreInfo(
+        storeUrl = "https://addons.mozilla.org/android/",
+        storeName = "addons.mozilla.org",
+        primaryMimeType = "application/x-xpinstall",
+        packageExtensions = setOf(".xpi"),
+        supportsUnsignedSetting = true,
+    )
+
     /** Called once when the runtime is created. Main thread. */
     fun attach(created: GeckoRuntime) {
         runtime = created
@@ -482,7 +490,7 @@ internal object GeckoExtensions : ExtensionManager {
             description = meta.description?.takeIf(String::isNotEmpty),
             creator = meta.creatorName?.takeIf(String::isNotEmpty),
             homepageUrl = meta.homepageUrl?.takeIf(String::isNotEmpty),
-            amoUrl = meta.amoListingUrl?.takeIf(String::isNotEmpty),
+            storeUrl = meta.amoListingUrl?.takeIf(String::isNotEmpty),
             optionsUrl = meta.optionsPageUrl?.takeIf(String::isNotEmpty),
             optionsInTab = meta.openOptionsPageInTab,
             userEnabled = flags and WebExtension.DisabledFlags.USER == 0,

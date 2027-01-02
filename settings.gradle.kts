@@ -10,6 +10,11 @@ dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
         google()
+        mavenLocal {
+            content {
+                includeModule("dev.ujhhgtg", "chromium-view-arm64-v8a")
+            }
+        }
         maven("https://mvn.pkgs.ujhhgtg.dev/") {
             content {
                 includeGroupByRegex("dev\\.ujhhgtg(\\..*)?")
@@ -47,4 +52,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "Via"
-include(":app", ":engine-api", ":engine-webview", ":engine-gecko")
+include(":app", ":engine-api", ":engine-webview", ":engine-gecko", ":engine-chromium")

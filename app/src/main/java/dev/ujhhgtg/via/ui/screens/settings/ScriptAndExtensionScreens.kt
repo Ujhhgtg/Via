@@ -1119,17 +1119,19 @@ fun ExtensionSettingsScreen(onBack: () -> Unit) {
                     onClick = { showIntervalDialog = true },
                 )
             }
-            item(key = "unsigned") {
-                ViaSettingsToggleRow(
-                    title = stringResource(R.string.allow_unsigned_extensions),
-                    summary = stringResource(R.string.allow_unsigned_extensions_description),
-                    checked = allowUnsigned,
-                    onClick = {
-                        val next = !allowUnsigned
-                        preferences.allowUnsignedExtensions = next
-                        manager.configure(extensionsEnabled, next)
-                    },
-                )
+            if (manager.storeInfo.supportsUnsignedSetting) {
+                item(key = "unsigned") {
+                    ViaSettingsToggleRow(
+                        title = stringResource(R.string.allow_unsigned_extensions),
+                        summary = stringResource(R.string.allow_unsigned_extensions_description),
+                        checked = allowUnsigned,
+                        onClick = {
+                            val next = !allowUnsigned
+                            preferences.allowUnsignedExtensions = next
+                            manager.configure(extensionsEnabled, next)
+                        },
+                    )
+                }
             }
             if (extensions.isNotEmpty()) {
                 item(key = "heading") { ViaSettingsHeading(stringResource(R.string.settings_extensions)) }
@@ -1173,9 +1175,9 @@ fun ExtensionSettingsScreen(onBack: () -> Unit) {
             ),
             onItemClick = { item ->
                 when (item) {
-                    0 -> bridge.openUrl("https://addons.mozilla.org/android/", 1)
+                    0 -> bridge.openUrl(manager.storeInfo.storeUrl, 1)
                     1 -> try {
-                        fileImporter.launch(arrayOf(ExtensionFiles.MIME, "application/zip", "application/octet-stream"))
+                        fileImporter.launch(arrayOf(manager.storeInfo.primaryMimeType, "application/zip", "application/octet-stream"))
                     } catch (_: ActivityNotFoundException) {
                         toast.show(resources.getString(R.string.toast_operation_failed))
                     }
@@ -1217,9 +1219,9 @@ fun ExtensionSettingsScreen(onBack: () -> Unit) {
         val actions = buildList {
             add(ViaDialogItem(1, stringResource(R.string.action_edit)))
             add(ViaDialogItem(2, stringResource(R.string.update)))
-            if (ext.optionsUrl != null) add(ViaDialogItem(3, stringResource(R.string.extension_options)))
+            if (ext.enabled && ext.optionsUrl != null) add(ViaDialogItem(3, stringResource(R.string.extension_options)))
             if (ext.homepageUrl != null) add(ViaDialogItem(4, stringResource(R.string.home)))
-            ext.amoUrl?.let { url ->
+            ext.storeUrl?.let { url ->
                 add(
                     ViaDialogItem(
                         id = 5,
@@ -1240,7 +1242,7 @@ fun ExtensionSettingsScreen(onBack: () -> Unit) {
                     2 -> updateSelected(listOf(ext))
                     3 -> manager.openOptions(ext.id)
                     4 -> ext.homepageUrl?.let { bridge.openUrl(it, 1) }
-                    5 -> ext.amoUrl?.let { url ->
+                    5 -> ext.storeUrl?.let { url ->
                         UrlClipboard.copy(context, url, decoded = false, toast = toast, label = "")
                     }
                     6 -> uninstallTarget = ext
@@ -1371,14 +1373,19 @@ fun ExtensionDetailsScreen(
                 ext.description?.let { desc ->
                     item { ViaSettingsRow(title = desc, wrapTitle = true) }
                 }
-                if (ext.optionsUrl != null) {
+                if (ext.enabled && ext.optionsUrl != null) {
                     item { ViaSettingsRow(stringResource(R.string.extension_options), onClick = { manager.openOptions(ext.id) }) }
                 }
                 ext.homepageUrl?.let { url ->
                     item { ViaSettingsRow(stringResource(R.string.info_homepage_url), url, onClick = { bridge.openUrl(url, 1) }) }
                 }
-                ext.amoUrl?.let { url ->
-                    item { ViaSettingsRow(stringResource(R.string.extension_amo_page), onClick = { bridge.openUrl(url, 1) }) }
+                ext.storeUrl?.let { url ->
+                    item {
+                        ViaSettingsRow(
+                            stringResource(R.string.extension_store_page, manager.storeInfo.storeName),
+                            onClick = { bridge.openUrl(url, 1) },
+                        )
+                    }
                 }
                 if (required.isNotEmpty()) {
                     item { ViaSettingsHeading(stringResource(R.string.extension_permissions)) }

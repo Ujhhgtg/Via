@@ -21,7 +21,7 @@ object UrlResolver {
 
     private val INTERNAL_OR_WEB_SCHEMES = setOf(
         "http", "https", "ftp", "file", "content", "about",
-        "v", "view-source", "javascript", "data", "blob", "moz-extension",
+        "v", "view-source", "javascript", "data", "blob", "moz-extension", "chrome-extension",
     )
 
     fun trimInput(text: String?): String = text?.let(UrlParser::trimInput).orEmpty()
@@ -191,7 +191,7 @@ object UrlResolver {
         if (isInternal(text)) return true
         if (runCatching { URLUtil.isValidUrl(text) }.getOrDefault(false)) return true
         val scheme = extractScheme(text)
-        return scheme in setOf("http", "https", "ftp", "file", "content", "about", "data", "blob", "javascript")
+        return scheme in setOf("http", "https", "ftp", "file", "content", "about", "data", "blob", "javascript", "moz-extension", "chrome-extension")
     }
 
     fun isInternal(value: String?): Boolean {
@@ -208,6 +208,7 @@ object UrlResolver {
         return text.startsWith("file://$filesPath/") ||
             text.startsWith("about:", ignoreCase = true) ||
             text.startsWith("moz-extension:", ignoreCase = true) ||
+            text.startsWith("chrome-extension:", ignoreCase = true) ||
             isInternal(text)
     }
 

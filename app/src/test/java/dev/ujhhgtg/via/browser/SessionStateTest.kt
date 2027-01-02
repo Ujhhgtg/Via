@@ -13,12 +13,16 @@ class SessionStateTest {
     @Test fun untaggedStateBelongsToWebView() {
         assertTrue(SessionState.writtenBy(null, "webview"))
         assertFalse(SessionState.writtenBy(null, "gecko"))
+        assertFalse(SessionState.writtenBy(null, "chromium"))
     }
 
     @Test fun taggedStateOnlyMatchesItsBackend() {
         assertTrue(SessionState.writtenBy("gecko", "gecko"))
+        assertTrue(SessionState.writtenBy("chromium", "chromium"))
         assertFalse(SessionState.writtenBy("gecko", "webview"))
         assertFalse(SessionState.writtenBy("webview", "gecko"))
+        assertFalse(SessionState.writtenBy("chromium", "gecko"))
+        assertFalse(SessionState.writtenBy("chromium", "webview"))
     }
 
     @Test fun writeBytesAtomicCreatesAndReplacesWithoutLeavingTempFile() {

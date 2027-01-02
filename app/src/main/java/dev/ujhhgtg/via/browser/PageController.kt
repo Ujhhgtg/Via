@@ -332,7 +332,7 @@ class PageController(
         override fun onCreateWindow(request: PopupRequest) {
             // p4.c -> e8.c0.e: policy owns the request until the user accepts or the
             // action toast closes. A popup page must not exist before acceptance.
-            if (page.view.isShown) callbacks.onCreateWindow(page, request)
+            if (page.view.isShown) callbacks.onCreateWindow(page, request) else request.deny()
         }
 
         override fun onCloseWindow() = callbacks.onCloseWindow(page)

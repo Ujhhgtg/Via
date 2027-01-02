@@ -19,6 +19,8 @@ androidx-core = "1.18.0"
 androidx-webkit = "1.17.1"
 # Pinned exactly: GeckoView has no compatibility guarantees between builds.
 geckoview = "159.0.20261022150525"
+# Pinned exactly: custom de-Googled Chromium embedder AAR built from ~/coding/chromium-view.
+chromium-view = "159.0.8154.112-r2"
 
 okhttp = "5.5.0"
 ktor = "3.6.0"
@@ -57,6 +59,7 @@ androidx-room-compiler = { module = "androidx.room:room-compiler", version.ref =
 androidx-room-testing = { module = "androidx.room:room-testing", version.ref = "room" }
 androidx-datastore = { module = "androidx.datastore:datastore", version.ref = "datastore" }
 geckoview-arm64 = { module = "org.mozilla.geckoview:geckoview-arm64-v8a", version.ref = "geckoview" }
+chromium-view-arm64 = { module = "dev.ujhhgtg:chromium-view-arm64-v8a", version.ref = "chromium-view" }
 
 ktor-bom = { module = "io.ktor:ktor-bom", version.ref = "ktor" }
 ktor-client-core = { module = "io.ktor:ktor-client-core" }

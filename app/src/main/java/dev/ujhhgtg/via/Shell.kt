@@ -34,7 +34,7 @@ open class Shell : ViaActivity(), ViaUiHost {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableViaEdgeToEdge(displayedNight)
-        if (Engines.backend.id == "gecko") {
+        if (Engines.backend.id == "gecko" || Engines.backend.id == "chromium") {
             @Suppress("DEPRECATION")
             val display = windowManager.defaultDisplay
             val current = display.mode

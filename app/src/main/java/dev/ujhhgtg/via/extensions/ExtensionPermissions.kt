@@ -13,6 +13,15 @@ object ExtensionPermissions {
         "clipboardWrite" to R.string.extension_permission_clipboard_write,
         "declarativeNetRequest" to R.string.extension_permission_declarative_net_request,
         "declarativeNetRequestFeedback" to R.string.extension_permission_declarative_net_request_feedback,
+        "declarativeNetRequestWithHostAccess" to R.string.extension_permission_declarative_net_request_with_host_access,
+        "scripting" to R.string.extension_permission_scripting,
+        "cookies" to R.string.extension_permission_cookies,
+        "webRequest" to R.string.extension_permission_web_request,
+        "storage" to R.string.extension_permission_storage,
+        "activeTab" to R.string.extension_permission_active_tab,
+        "sidePanel" to R.string.extension_permission_side_panel,
+        "offscreen" to R.string.extension_permission_offscreen,
+        "alarms" to R.string.extension_permission_alarms,
         "devtools" to R.string.extension_permission_devtools,
         "downloads" to R.string.extension_permission_downloads,
         "downloads.open" to R.string.extension_permission_downloads_open,
@@ -50,7 +59,7 @@ object ExtensionPermissions {
 
     /** One line per permission and site. Permissions without a Firefox description are not shown, as in Firefox. */
     fun lines(context: Context, permissions: List<String>, origins: List<String>): List<String> = buildList {
-        permissions.forEach { name -> this@ExtensionPermissions.permissions[name]?.let { add(context.getString(it)) } }
+        permissions.forEach { name -> add(this@ExtensionPermissions.permissions[name]?.let(context::getString) ?: name) }
         val hosts = origins.map(::host)
         if (hosts.any { it == null }) add(context.getString(R.string.extension_all_sites))
         else hosts.filterNotNull().distinct().forEach { add(context.getString(R.string.extension_site_access, it)) }

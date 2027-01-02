@@ -948,16 +948,18 @@ fun AdvancedSettingsScreen(onBack: () -> Unit) {
                     },
                 )
             }
-            item {
-                ViaSettingsToggleRow(
-                    title = stringResource(R.string.title_disable_safe_browsing),
-                    summary = stringResource(R.string.title_disable_safe_browsing_description),
-                    checked = disableSafeBrowsing,
-                    onClick = {
-                        preferences.safeBrowsing = disableSafeBrowsing
-                        GeneratedDocumentState.mark(GeneratedDocumentState.PAGE_SETTINGS)
-                    },
-                )
+            if (Engines.backend.capabilities.safeBrowsing) {
+                item {
+                    ViaSettingsToggleRow(
+                        title = stringResource(R.string.title_disable_safe_browsing),
+                        summary = stringResource(R.string.title_disable_safe_browsing_description),
+                        checked = disableSafeBrowsing,
+                        onClick = {
+                            preferences.safeBrowsing = disableSafeBrowsing
+                            GeneratedDocumentState.mark(GeneratedDocumentState.PAGE_SETTINGS)
+                        },
+                    )
+                }
             }
             item {
                 ViaSettingsRow(

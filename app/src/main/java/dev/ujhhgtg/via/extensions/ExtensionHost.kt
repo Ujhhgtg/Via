@@ -36,20 +36,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.DialogWindowProvider
 import androidx.lifecycle.lifecycleScope
 import dev.ujhhgtg.via.R
 import dev.ujhhgtg.via.common.applicationIoScope
 import dev.ujhhgtg.via.data.BrowserPreferences
 import dev.ujhhgtg.via.downloads.DownloadStreamRegistry
+import dev.ujhhgtg.via.engine.Engines
 import dev.ujhhgtg.via.engine.EnginePage
 import dev.ujhhgtg.via.engine.ExtensionInstallError
 import dev.ujhhgtg.via.engine.ExtensionManager
@@ -63,10 +60,14 @@ import dev.ujhhgtg.via.ui.components.ViaSkinIcon
 import dev.ujhhgtg.via.ui.theme.ViaDimensions
 import dev.ujhhgtg.via.ui.theme.ViaTheme
 import dev.ujhhgtg.via.ui.dialog.ViaDialog
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.IOException
 
 /**
  * The browser's side of [ExtensionManager]: permission prompts, popups, tabs opened by extensions, and
@@ -106,20 +107,82 @@ class ExtensionHost(
     /** Link installs waiting for Gecko's prompt, by the `file://` URI passed to install. */
     private val links = HashMap<String, LinkInstall>()
 
+    private val prompts = mutableSetOf<ViaDialog>()
+
     fun attach() { manager.ui = this }
-    fun detach() { if (manager.ui === this) manager.ui = null }
+    fun detach() {
+        if (manager.ui === this) manager.ui = null
+        prompts.toList().forEach { it.dismiss() }
+    }
+
+    private fun showPrompt(dialog: ViaDialog, decline: () -> Unit) {
+        dialog.canceledOnTouchOutside(false).onDismiss {
+            prompts.remove(dialog)
+            decline()
+        }.show()
+        if (dialog.isShowing()) prompts.add(dialog) else decline()
+    }
 
     // --- Link installs ---
 
+    /** Fetches an extension package URL (for engines like Chromium whose onDownload omits the stream) and installs it. */
+    fun installUrl(url: String, userAgent: String?, disposition: String?, mime: String?) {
+        activity.lifecycleScope.launch {
+            val suffix = ExtensionFiles.primaryExtension(manager.storeInfo)
+            var streamId: String? = null
+            try {
+                val size = withContext(Dispatchers.IO) {
+                    var target = url.toHttpUrl()
+                    repeat(5) {
+                        val request = Request.Builder().url(target)
+                        if (!userAgent.isNullOrEmpty()) request.header("User-Agent", userAgent)
+                        Engines.backend.cookies.get(target.toString())?.let { request.header("Cookie", it) }
+                        val response = linkClient.newCall(request.build()).execute()
+                        if (response.isRedirect) {
+                            target = response.use { it.header("Location")?.let(target::resolve) }
+                                ?: throw IOException("Invalid extension redirect")
+                        } else {
+                            try {
+                                if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
+                                val input = response.body.byteStream()
+                                streamId = DownloadStreamRegistry.register(activity.applicationContext, input, suffix)
+                                return@withContext response.body.contentLength()
+                            } finally {
+                                if (streamId == null) response.close()
+                            }
+                        }
+                    }
+                    throw IOException("Too many extension redirects")
+                }
+                installLink(LinkInstall(url, userAgent, disposition, mime, size, checkNotNull(streamId)))
+                streamId = null
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                toast(R.string.extension_error_network)
+            } finally {
+                streamId?.let(DownloadStreamRegistry::close)
+            }
+        }
+    }
+
     fun installLink(link: LinkInstall) {
         activity.lifecycleScope.launch {
-            val file = DownloadStreamRegistry.file(link.streamId)
+            val file = try {
+                DownloadStreamRegistry.file(link.streamId)
+            } catch (error: CancellationException) {
+                DownloadStreamRegistry.close(link.streamId)
+                throw error
+            }
             if (file == null) { DownloadStreamRegistry.close(link.streamId); toast(R.string.extension_error_network); return@launch }
-            val uri = File(file.path).toURI().toString().replaceFirst("file:/", "file:///")
+            val uri = file.toURI().toString().replaceFirst("file:/", "file:///")
             links[uri] = link
             try {
                 val installed = manager.install(uri, InstallSource.LINK)
                 toast(activity.getString(R.string.extension_installed, installed.name))
+            } catch (error: CancellationException) {
+                if (!link.downloading) DownloadStreamRegistry.close(link.streamId)
+                throw error
             } catch (error: ExtensionInstallError) {
                 if (link.downloading) return@launch
                 if (error.kind != ExtensionInstallError.Kind.CANCELED) {
@@ -157,7 +220,9 @@ class ExtensionHost(
     override fun onPrompt(prompt: ExtensionPrompt) {
         if (!alive) { prompt.deny(); return }
         val name = prompt.extension.name
-        val lines = ExtensionPermissions.lines(activity, prompt.permissions, prompt.origins)
+        val lines = prompt.permissionMessages.ifEmpty {
+            ExtensionPermissions.lines(activity, prompt.permissions, prompt.origins)
+        }
         val data = ExtensionPermissions.dataLines(activity, prompt.dataCollection)
         val message = buildString {
             if (prompt.kind == ExtensionPrompt.Kind.INSTALL && prompt.extension.version.isNotEmpty())
@@ -187,9 +252,42 @@ class ExtensionHost(
         dialog.negative(android.R.string.cancel) { prompt.deny() }
         val link = prompt.sourceUri?.substringAfterLast('/')?.let { n -> links.entries.firstOrNull { it.key.endsWith("/$n") }?.value }
         if (prompt.kind == ExtensionPrompt.Kind.INSTALL && link != null) {
-            dialog.neutral(R.string.action_download_file) { prompt.deny(); download(link) }
+            dialog.neutral(R.string.action_download_file) { download(link); prompt.deny() }
         }
-        dialog.canceledOnTouchOutside(false).onDismiss { prompt.deny() }.show()
+        showPrompt(dialog, prompt::deny)
+    }
+
+    override fun onConfirmDialog(
+        title: String,
+        message: String,
+        okLabel: String?,
+        cancelLabel: String?,
+        respond: (Boolean) -> Unit,
+    ): Boolean {
+        if (!alive) {
+            respond(false)
+            return true
+        }
+        var answered = false
+        fun finish(accepted: Boolean) {
+            if (answered) return
+            answered = true
+            respond(accepted)
+        }
+        val dialog = ViaDialog(activity).title(title.ifEmpty { activity.getString(R.string.settings_extensions) })
+        if (message.isNotEmpty()) dialog.message(message)
+        if (!okLabel.isNullOrEmpty()) {
+            dialog.positive(okLabel) { _, _ -> finish(true) }
+        } else {
+            dialog.positive(android.R.string.ok) { _, _ -> finish(true) }
+        }
+        if (!cancelLabel.isNullOrEmpty()) {
+            dialog.negative(cancelLabel) { finish(false) }
+        } else {
+            dialog.negative(android.R.string.cancel) { finish(false) }
+        }
+        showPrompt(dialog) { finish(false) }
+        return true
     }
 
     override fun showPopup(title: String, createView: (Context) -> View, onClosed: () -> Unit): PopupHandle? {
@@ -342,6 +440,8 @@ class ExtensionHost(
     private fun toast(text: String) = ViaToast.makeText(activity, text, ViaToast.LENGTH_SHORT).show()
 
     companion object {
+        private val linkClient by lazy { OkHttpClient.Builder().followRedirects(false).build() }
+
         fun errorMessage(context: Context, error: ExtensionInstallError): String = context.getString(when (error.kind) {
             ExtensionInstallError.Kind.NETWORK -> R.string.extension_error_network
             ExtensionInstallError.Kind.CORRUPT -> R.string.extension_error_corrupt
@@ -351,9 +451,9 @@ class ExtensionHost(
             else -> R.string.extension_install_failed
         })
 
-        /** Installs a picked document. The copy is removed once Gecko has read it. */
+        /** Installs a picked document. The copy is removed once the engine has read it. */
         suspend fun installFile(context: Context, manager: ExtensionManager, uri: android.net.Uri) =
-            withContext(Dispatchers.IO) { ExtensionFiles.copy(context, uri) }.let { file ->
+            withContext(Dispatchers.IO) { ExtensionFiles.copy(context, uri, manager.storeInfo) }.let { file ->
                 try { manager.install(file.toURI().toString().replaceFirst("file:/", "file:///"), InstallSource.FILE) }
                 finally { applicationIoScope.launch { file.delete() } }
             }

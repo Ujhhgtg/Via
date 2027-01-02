@@ -19,6 +19,24 @@ class ExtensionHelpersTest {
         assertFalse(ExtensionFiles.isPackage("https://example.com/archive.zip", "application/zip", null))
         assertFalse(ExtensionFiles.isPackage("https://example.com/page.xpi", "text/html", null))
         assertFalse(ExtensionFiles.isPackage("file:///sdcard/addon.xpi", null, null))
+
+        val chromeStore = dev.ujhhgtg.via.engine.ExtensionStoreInfo(
+            storeUrl = "https://chromewebstore.google.com/",
+            storeName = "Chrome Web Store",
+            primaryMimeType = ExtensionFiles.CRX_MIME,
+            packageExtensions = setOf(".crx", ".zip"),
+        )
+        assertTrue(ExtensionFiles.isPackage("https://clients2.google.com/dl?id=abc", ExtensionFiles.CRX_MIME, null, chromeStore))
+        assertTrue(ExtensionFiles.isPackage("https://example.com/get", "Application/X-Chrome-Extension; charset=binary", null, chromeStore))
+        assertTrue(ExtensionFiles.isPackage("https://example.com/dl", "application/octet-stream; charset=binary", "attachment; filename = test.CRX", chromeStore))
+        assertTrue(ExtensionFiles.isPackage("https://example.com/ext%2Ecrx", null, null, chromeStore))
+        val extended = "attachment; filename=fallback.zip; filename*=UTF-8''my%20addon%2Ecrx"
+        assertTrue(ExtensionFiles.isPackage("https://example.com/dl", null, extended, chromeStore))
+        assertFalse(ExtensionFiles.isPackage("https://example.com/dl", null, "attachment; x-filename=test.crx", chromeStore))
+        assertTrue(ExtensionFiles.isPackage("https://example.com/ublock.crx", "application/octet-stream", null, chromeStore))
+        assertTrue(ExtensionFiles.isPackage("https://example.com/dl", null, "attachment; filename=\"ext.crx\"", chromeStore))
+        assertFalse(ExtensionFiles.isPackage("https://example.com/archive.zip", "application/zip", null, chromeStore))
+        assertFalse(ExtensionFiles.isPackage("https://example.com/addon.xpi", "application/octet-stream", null, chromeStore))
     }
 
     @Test fun matchPatternsBecomeSitesOrAllSites() {
@@ -41,6 +59,14 @@ class ExtensionHelpersTest {
     @Test fun menuEntryExistsOnEveryEngine() {
         assertTrue(BrowserMenuItem.EXTENSIONS in BrowserMenu.entries)
         assertTrue(BrowserMenuItem.EXTENSIONS in BrowserMenu.defaults)
+    }
+
+    @Test fun desktopChromeKeepsTheEngineVersion() {
+        val mobileUa = "Mozilla/5.0 (Linux; Android 15; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.112 Mobile Safari/537.36"
+        val desktopUa = dev.ujhhgtg.via.browser.UserAgentPolicy.chromeDesktopDefault(mobileUa)
+        assertTrue(desktopUa.contains("Chrome/159.0.8154.112"))
+        assertFalse(desktopUa.contains("Android"))
+        assertFalse(desktopUa.contains("Mobile"))
     }
 
     /** Every extension string, including Firefox's permission wording, ships in English and both Chinese locales. */

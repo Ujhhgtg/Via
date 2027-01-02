@@ -1,6 +1,7 @@
 package dev.ujhhgtg.via.ui
 
-import androidx.core.net.toUri
+import android.Manifest
+import dev.ujhhgtg.via.engine.MediaPermissionRequest.Resource
 import dev.ujhhgtg.via.data.BrowserPreferences
 import dev.ujhhgtg.via.data.SiteConfiguration
 import dev.ujhhgtg.via.data.SiteConfigurationRepository
@@ -12,6 +13,21 @@ import java.util.Locale
 
 /** Permission modes and packed SiteConf bits from e8.y0 and ba.b. */
 class WebsitePermissions(private val preferences: BrowserPreferences, private val sites: SiteConfigurationRepository) {
+    companion object {
+        internal fun androidPermission(resource: Resource): String? = when (resource) {
+            Resource.AUDIO_CAPTURE -> Manifest.permission.RECORD_AUDIO
+            Resource.VIDEO_CAPTURE -> Manifest.permission.CAMERA
+            Resource.PROTECTED_MEDIA -> null
+        }
+
+        internal fun grantedResources(
+            selected: Collection<Resource>,
+            hasPermission: (String) -> Boolean,
+        ): Set<Resource> = selected.filterTo(mutableSetOf()) { resource ->
+            androidPermission(resource)?.let(hasPermission) ?: true
+        }
+    }
+
     enum class Kind(val globalBit: Long, val decisionBit: Int, val askBit: Int) {
         LOCATION(WebFlags.LOCATION_ASK, SiteFlags.LOCATION_DECISION, SiteFlags.LOCATION_ASK),
         CAMERA(WebFlags.CAMERA_ASK, SiteFlags.CAMERA_DECISION, SiteFlags.CAMERA_ASK),

@@ -6,11 +6,28 @@ import android.view.View
 import java.io.InputStream
 import java.util.concurrent.atomic.AtomicBoolean
 
+/** Store & package metadata supplied by each extension-capable backend (e.g. AMO vs Chrome Web Store). */
+data class ExtensionStoreInfo(
+    val storeUrl: String,
+    val storeName: String,
+    val primaryMimeType: String,
+    val packageExtensions: Set<String>,
+    val supportsUnsignedSetting: Boolean = true,
+)
+
 /**
  * Installed WebExtensions. Only backends with [Capabilities.webExtensions] provide one.
  * Call on the main thread; suspend functions resume there.
  */
 interface ExtensionManager {
+    val storeInfo: ExtensionStoreInfo
+        get() = ExtensionStoreInfo(
+            storeUrl = "https://addons.mozilla.org/android/",
+            storeName = "addons.mozilla.org",
+            primaryMimeType = "application/x-xpinstall",
+            packageExtensions = setOf(".xpi"),
+            supportsUnsignedSetting = true,
+        )
     /** Installed extensions, excluding the backend's own built-ins. */
     suspend fun list(): List<ExtensionInfo>
     /** Installs from a `file://` URI; throws [ExtensionInstallError]. */
@@ -49,7 +66,7 @@ data class ExtensionInfo(
     val description: String?,
     val creator: String?,
     val homepageUrl: String?,
-    val amoUrl: String?,
+    val storeUrl: String?,
     val optionsUrl: String?,
     val optionsInTab: Boolean,
     /** The user's own switch. */
@@ -93,6 +110,7 @@ class ExtensionPrompt(
     val origins: List<String>,
     val dataCollection: List<String>,
     private val respond: (Boolean) -> Unit,
+    val permissionMessages: List<String> = emptyList(),
 ) {
     enum class Kind { INSTALL, UPDATE, OPTIONAL }
 
@@ -139,6 +157,14 @@ class ExtensionDownload(
 /** What the engine asks of the app's activity. Main thread. */
 interface ExtensionUi {
     fun onPrompt(prompt: ExtensionPrompt)
+    /** Generic confirmation dialog (e.g. Chrome Web Store uninstall confirmation). */
+    fun onConfirmDialog(
+        title: String,
+        message: String,
+        okLabel: String?,
+        cancelLabel: String?,
+        respond: (Boolean) -> Unit,
+    ): Boolean = false
     /** Shows an extension popup or options page; [onClosed] runs once when it goes away. */
     fun showPopup(title: String, createView: (Context) -> View, onClosed: () -> Unit): PopupHandle?
     /** A blank tab for `tabs.create`; the engine loads its URL. */

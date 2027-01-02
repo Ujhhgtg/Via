@@ -616,7 +616,11 @@ class BrowserController(
     private var fileCallback: FileChooserRequest? = null
     private var pendingCaptureFile: File? = null
     private var pendingCaptureUri: Uri? = null
+    private var locationTab: BrowserTab? = null
+    private var locationDialog: ViaDialog? = null
+    private var pendingLocation: LocationRequest? = null
     private var pendingPermission: MediaPermissionRequest? = null
+    private var mediaDialog: ViaDialog? = null
     private var permissionResult: (() -> Unit)? = null
     private var fileChooserLauncher: ActivityResultLauncher<Intent>? = null
     private var runtimePermissionsLauncher: ActivityResultLauncher<Array<String>>? = null
@@ -975,6 +979,7 @@ class BrowserController(
     fun onResume() {
         if (!initialized) return
         activityResumed = true
+        extensionHost?.attach()
         downloadFeedback?.start()
         if (preferences.language != appliedLanguage) {
             activity.recreate()
@@ -1051,7 +1056,12 @@ class BrowserController(
         toolbarColors.cancelAnimation()
         adMarker.close()
         fileCallback?.cancel(); fileCallback = null
-        pendingPermission?.deny(); pendingPermission = null
+        pendingLocation?.respond(false, false)
+        clearLocationPrompt()
+        pendingPermission?.deny()
+        pendingPermission = null
+        mediaDialog?.dismiss()
+        permissionResult = null
         fileChooserLauncher?.unregister()
         runtimePermissionsLauncher?.unregister()
         blobDownloadTransfer.dispose()
@@ -3884,41 +3894,73 @@ class BrowserController(
     private fun hasPermission(permission: String) = activity.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
     private fun requestRuntimePermissions(permissions: Array<String>, result: () -> Unit) {
         val missing = permissions.filterNot(::hasPermission)
-        if (missing.isEmpty()) result() else {
+        if (missing.isEmpty() || permissionResult != null || runtimePermissionsLauncher == null) {
+            result()
+        } else {
             permissionResult = result
             runtimePermissionsLauncher?.launch(missing.toTypedArray())
         }
     }
 
-    private fun requestLocation(callback: LocationRequest) {
+    private fun clearLocationPrompt() {
+        locationTab = null
+        pendingLocation = null
+        locationDialog?.dismiss()
+        locationDialog = null
+    }
+
+    private fun requestLocation(tab: BrowserTab, callback: LocationRequest) {
         val origin = callback.origin
         val policy = WebsitePermissions(preferences, siteConfigurations)
         val domain = policy.domain(origin)
-        if (domain.isEmpty()) { callback.respond(allow = false, retain = false); return }
+        if (domain.isEmpty() || pendingLocation != null || tab !== current()) {
+            callback.respond(false, false)
+            return
+        }
+        locationTab = tab
+        pendingLocation = callback
+        fun finish(allow: Boolean, remember: Boolean = false) {
+            if (pendingLocation !== callback) return
+            clearLocationPrompt()
+            callback.respond(allow, remember)
+        }
         fun grant(remember: Boolean, saveChoice: Boolean = false) {
-            callback.respond(allow = true, retain = remember)
-            if (saveChoice) policy.remember(origin, WebsitePermissions.Kind.LOCATION, true)
-            requestRuntimePermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)) {
-                if (hasPermission(Manifest.permission.ACCESS_FINE_LOCATION) || hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION)) {
+            val fine = Manifest.permission.ACCESS_FINE_LOCATION
+            val coarse = Manifest.permission.ACCESS_COARSE_LOCATION
+            fun complete() {
+                if (pendingLocation !== callback) return
+                val allowed = hasPermission(fine) || hasPermission(coarse)
+                if (allowed) {
+                    if (saveChoice) policy.remember(origin, WebsitePermissions.Kind.LOCATION, true)
                     toast(activity.getString(R.string.site_is_using_your_location, domain))
                 }
+                finish(allowed, allowed && remember)
             }
+            if (hasPermission(coarse) || hasPermission(fine)) complete()
+            else requestRuntimePermissions(arrayOf(fine, coarse), ::complete)
         }
         when (policy.mode(origin, WebsitePermissions.Kind.LOCATION)) {
             SitePermissionMode.ALLOW -> grant(true)
-            SitePermissionMode.BLOCK -> callback.respond(allow = false, retain = false)
-            else -> ViaDialog(activity).title(R.string.location)
-                .message(activity.getString(R.string.site_request_location_permission, domain))
-                .check(R.string.remember_my_choice, false)
-                .positive(R.string.allow) { _, result -> grant(result.checked, result.checked) }
-                .negativeResult(R.string.action_dont_allow) { _, result ->
-                    callback.respond(allow = false, retain = result.checked)
-                    if (result.checked) policy.remember(origin, WebsitePermissions.Kind.LOCATION, false)
-                }.onCancel { callback.respond(allow = false, retain = false) }.show()
+            SitePermissionMode.BLOCK -> finish(false)
+            else -> {
+                locationDialog = ViaDialog(activity).title(R.string.location)
+                    .message(activity.getString(R.string.site_request_location_permission, domain))
+                    .check(R.string.remember_my_choice, false)
+                    .positive(R.string.allow) { _, result -> grant(result.checked, result.checked) }
+                    .negativeResult(R.string.action_dont_allow) { _, result ->
+                        if (result.checked) policy.remember(origin, WebsitePermissions.Kind.LOCATION, false)
+                        finish(false, result.checked)
+                    }.onCancel { finish(false) }
+                locationDialog?.show()
+            }
         }
     }
 
     private fun requestMediaPermission(request: MediaPermissionRequest) {
+        if (pendingPermission != null) {
+            request.deny()
+            return
+        }
         pendingPermission = request
         val policy = WebsitePermissions(preferences, siteConfigurations)
         val origin = request.origin
@@ -3929,30 +3971,17 @@ class BrowserController(
             it == MediaPermissionRequest.Resource.PROTECTED_MEDIA || kinds[it]?.let { kind -> policy.mode(origin, kind) == SitePermissionMode.ALLOW } == true
         }.toHashSet()
         val asking = request.resources.filter { kinds[it]?.let { kind -> policy.mode(origin, kind) == SitePermissionMode.ASK } == true }.toHashSet()
-        fun grant(selected: Collection<MediaPermissionRequest.Resource>) {
-            val androidPermissions = HashSet<String>()
-            selected.forEach {
-                when (it) {
-                    video -> androidPermissions += Manifest.permission.CAMERA
-                    audio -> {
-                        androidPermissions += Manifest.permission.RECORD_AUDIO
-                        androidPermissions += Manifest.permission.MODIFY_AUDIO_SETTINGS
-                    }
-                    else -> Unit
-                }
-            }
+        fun grant(selected: Collection<MediaPermissionRequest.Resource>, remember: Boolean = false) {
+            val androidPermissions = selected.mapNotNull(WebsitePermissions::androidPermission)
             requestRuntimePermissions(androidPermissions.toTypedArray()) {
-                if (pendingPermission == request) {
-                    val allowed = selected.filter {
-                        when (it) {
-                            video -> hasPermission(Manifest.permission.CAMERA)
-                            audio -> hasPermission(Manifest.permission.RECORD_AUDIO) || hasPermission(Manifest.permission.MODIFY_AUDIO_SETTINGS)
-                            else -> true
-                        }
-                    }
-                    if (allowed.isEmpty()) request.deny() else request.grant(allowed.toSet())
-                    pendingPermission = null
+                if (pendingPermission !== request) return@requestRuntimePermissions
+                val allowed = WebsitePermissions.grantedResources(selected, ::hasPermission)
+                pendingPermission = null
+                mediaDialog = null
+                if (remember) {
+                    asking.filter { it in allowed }.forEach { policy.remember(origin, kinds.getValue(it), true) }
                 }
+                if (allowed.isEmpty()) request.deny() else request.grant(allowed)
             }
         }
         if (asking.isEmpty()) { grant(alreadyAllowed); return }
@@ -3960,17 +3989,17 @@ class BrowserController(
             if (it == video) activity.getString(R.string.permission_summary, text(R.string.permission_camera), text(R.string.permission_camera_description))
             else activity.getString(R.string.permission_summary, text(R.string.permission_microphone), text(R.string.permission_microphone_description))
         }
-        ViaDialog(activity)
+        mediaDialog = ViaDialog(activity)
             .title(activity.getString(R.string.message_permission_request, policy.domain(origin).ifEmpty { text(R.string.unknown_website) }))
             .message(labels.joinToString("\n") { activity.getString(R.string.list_item_dash, it) })
             .check(R.string.remember_my_choice, false)
             .positive(R.string.allow) { _, result ->
-                if (result.checked) asking.forEach { policy.remember(origin, kinds.getValue(it), true) }
-                grant(alreadyAllowed + asking)
+                grant(alreadyAllowed + asking, remember = result.checked)
             }.negativeResult(R.string.action_dont_allow) { _, result ->
                 if (result.checked) asking.forEach { policy.remember(origin, kinds.getValue(it), false) }
                 grant(alreadyAllowed)
-            }.onCancel { grant(alreadyAllowed) }.show()
+            }.onCancel { grant(alreadyAllowed) }
+        mediaDialog?.show()
     }
 
     private fun installScript(url: String) {
@@ -4219,7 +4248,7 @@ class BrowserController(
                 clearPendingRestorePrompt()
                 sessionWorker.execute { clearOpenSessionMarkers() }
             }
-            pageColors.onPageStarted(tab.page, tab.page.url ?: url)
+            pageColors.onPageStarted(tab.page, tab.internalDocumentUrl ?: url)
             adMarker.onPageStarted(tab.page)
             if (current()?.id == tab.id) updateChrome()
             if (isRestorableSessionUrl(url)) scheduleSessionPersist(1500L)
@@ -4283,9 +4312,15 @@ class BrowserController(
 
         override fun onDownload(tab: BrowserTab, url: String, userAgent: String?, disposition: String?, mimeType: String?, size: Long, body: java.io.InputStream?) {
             val extensions = extensionHost
-            if (body != null && extensions != null && ExtensionFiles.isPackage(url, mimeType, disposition)) {
-                val streamId = DownloadStreamRegistry.register(activity.applicationContext, body, ".xpi")
-                extensions.installLink(ExtensionHost.LinkInstall(url, userAgent, disposition, mimeType, size, streamId))
+            if (extensions != null && (body != null || UrlResolver.isHttpUrl(url)) &&
+                ExtensionFiles.isPackage(url, mimeType, disposition, extensions.manager.storeInfo)) {
+                if (body != null) {
+                    val extSuffix = ExtensionFiles.primaryExtension(extensions.manager.storeInfo)
+                    val streamId = DownloadStreamRegistry.register(activity.applicationContext, body, extSuffix)
+                    extensions.installLink(ExtensionHost.LinkInstall(url, userAgent, disposition, mimeType, size, streamId))
+                } else {
+                    extensions.installUrl(url, userAgent, disposition, mimeType)
+                }
                 return
             }
             requestDownload(tab, url, userAgent, disposition, mimeType, size, body)
@@ -4442,13 +4477,20 @@ class BrowserController(
             SslErrorDialogs.show(activity, tab.page.url, preferences, request)
 
         override fun onFileChooser(tab: BrowserTab, request: FileChooserRequest): Boolean = chooseFile(request)
-        override fun onGeolocationPrompt(tab: BrowserTab, request: LocationRequest) = requestLocation(request)
+        override fun onGeolocationPrompt(tab: BrowserTab, request: LocationRequest) = requestLocation(tab, request)
+        override fun onGeolocationHidePrompt(tab: BrowserTab) {
+            if (locationTab === tab) clearLocationPrompt()
+        }
         override fun onAndroidPermissions(permissions: Array<String>, complete: (Boolean) -> Unit) {
             requestRuntimePermissions(permissions) { complete(permissions.all(::hasPermission)) }
         }
         override fun onPermissionRequest(tab: BrowserTab, request: MediaPermissionRequest) = requestMediaPermission(request)
         override fun onPermissionRequestCanceled(tab: BrowserTab, request: MediaPermissionRequest) {
-            if (pendingPermission == request) pendingPermission = null
+            if (pendingPermission == request) {
+                pendingPermission = null
+                mediaDialog?.dismiss()
+                mediaDialog = null
+            }
         }
         override fun onShowFullscreen(tab: BrowserTab, request: FullscreenRequest) = showVideo(request)
         override fun onHideFullscreen(tab: BrowserTab) = hideVideo()

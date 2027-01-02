@@ -110,7 +110,12 @@ class UrlInputResolutionTest {
         assertTrue(UrlResolver.isLocalPage("v://bookmarks", filesPath))
         assertTrue(UrlResolver.isLocalPage("folder://123", filesPath))
         assertTrue(UrlResolver.isLocalPage("history://", filesPath))
-        assertTrue(UrlResolver.isLocalPage("moz-extension://abc/popup.html", filesPath))
+        for (scheme in listOf("moz-extension", "chrome-extension")) {
+            val options = "$scheme://abc/options.html"
+            assertTrue(UrlResolver.isLocalPage(options, filesPath))
+            assertFalse(UrlResolver.isExternalScheme(options))
+            assertTrue(UrlResolver.isLoadable(options))
+        }
         assertTrue(UrlResolver.isLocalPage("file://$filesPath/homepage.html", filesPath))
         assertTrue(UrlResolver.isLocalPage("file://$filesPath/css-insets-test.html", filesPath))
 

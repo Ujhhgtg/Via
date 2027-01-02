@@ -58,11 +58,16 @@ android {
         }
     }
 
-    // compress gecko variant's native libs to make size not so horrifying, no performance impact anyways
+    // compress gecko/chromium variants' native libs to make size not so horrifying, no performance impact anyways
     packaging {
         jniLibs {
             useLegacyPackaging = true
         }
+    }
+
+    // Chromium V8 snapshots, ICU data, and pak bundles must stay uncompressed for mmap.
+    androidResources {
+        noCompress += listOf("bin", "dat", "pak")
     }
 
     buildTypes {
@@ -72,7 +77,7 @@ android {
         }
     }
 
-    // The browser engine is chosen at build time. Both flavors share applicationId and signing,
+    // The browser engine is chosen at build time. All flavors share applicationId and signing,
     // so installing one APK over the other keeps all Via-owned data (history, bookmarks, settings).
     flavorDimensions += "engine"
     productFlavors {
@@ -83,6 +88,12 @@ android {
         create("gecko") {
             dimension = "engine"
             versionNameSuffix = "-gecko"
+            // noinspection ChromeOsAbiSupport
+            ndk { abiFilters += "arm64-v8a" }
+        }
+        create("chromium") {
+            dimension = "engine"
+            versionNameSuffix = "-chromium"
             // noinspection ChromeOsAbiSupport
             ndk { abiFilters += "arm64-v8a" }
         }
@@ -102,6 +113,7 @@ dependencies {
     implementation(project(":engine-api"))
     "webviewImplementation"(project(":engine-webview"))
     "geckoImplementation"(project(":engine-gecko"))
+    "chromiumImplementation"(project(":engine-chromium"))
 
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)

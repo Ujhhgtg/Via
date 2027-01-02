@@ -4,6 +4,7 @@ import android.content.Context
 import android.view.View
 import dev.ujhhgtg.via.R
 import dev.ujhhgtg.via.data.BrowserPreferences
+import dev.ujhhgtg.via.engine.GeneratedPages
 import dev.ujhhgtg.via.home.HomeDesign
 import java.io.File
 import java.text.SimpleDateFormat
@@ -48,12 +49,8 @@ class ResourceDocument(private val context: Context, private val preferences: Br
 
     companion object {
         /** u9.d.d/m recognizes generated pages, not arbitrary user-selected file URLs. */
-        fun isInternalPage(context: Context, url: String): Boolean {
-            val prefix = "file://${context.filesDir.path}/"
-            return url.startsWith(prefix) && url.substring(prefix.length).substringBefore('?').substringBefore('#') in setOf(
-                "homepage.html", "homepage2.html", "bookmarks.html", "folder.html", "history.html", "catalog.html",
-                "log.html", "res.html", "save.html", "about.html", "blank.html", "images.html")
-        }
+        fun isInternalPage(context: Context, url: String): Boolean =
+            GeneratedPages.isDocument(url, context.filesDir.path)
 
         /** r9.k's bundled wlr excludes media collection and both sniffing entry points. */
         fun customFilterFile(context: Context): File = File(

@@ -1,20 +1,12 @@
 package dev.ujhhgtg.via.search
 
 import dev.ujhhgtg.via.browser.UrlPunycode
+import dev.ujhhgtg.via.engine.GeneratedPages
 import java.net.URLDecoder
 
 /** Editable Unicode URL formatter (IDN + safe percent-decoding) and search-query extraction. */
 internal object UrlInputText {
-    fun isInternalDocument(url: String, filesPath: String): Boolean {
-        val prefix = "file://$filesPath/"
-        if (!url.startsWith(prefix)) return false
-        var name = url.substring(prefix.length)
-        val query = name.indexOf('?')
-        if (query > 0) name = name.substring(0, query)
-        val fragment = name.indexOf('#')
-        if (fragment > 0) name = name.substring(0, fragment)
-        return name in setOf("homepage.html", "homepage2.html", "bookmarks.html", "folder.html", "history.html", "catalog.html", "log.html", "res.html", "save.html", "about.html", "blank.html", "images.html")
-    }
+    fun isInternalDocument(url: String, filesPath: String): Boolean = GeneratedPages.isDocument(url, filesPath)
 
     /** Form-style decoding for extracted search query parameters (where `+` represents space). */
     fun decode(value: String): String = runCatching {

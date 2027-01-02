@@ -54,8 +54,18 @@ object UserAgentPolicy {
     }
 
     private fun desktopDefault(default: String?): String {
-        val firefox = default?.let { Regex("Firefox/([0-9.]+)").find(it)?.groupValues?.get(1) } ?: return DESKTOP
-        return "Mozilla/5.0 (X11; Linux x86_64; rv:$firefox) Gecko/20100101 Firefox/$firefox"
+        val firefox = default?.let { Regex("Firefox/([0-9.]+)").find(it)?.groupValues?.get(1) }
+        if (firefox != null) {
+            return "Mozilla/5.0 (X11; Linux x86_64; rv:$firefox) Gecko/20100101 Firefox/$firefox"
+        }
+        return chromeDesktopDefault(default)
+    }
+
+    /** Desktop Chrome UA keeping the embedded Chromium version when available. */
+    fun chromeDesktopDefault(default: String?): String {
+        val chrome = default?.let { Regex("Chrome/([0-9.]+)").find(it)?.groupValues?.get(1) }
+            ?: return DESKTOP
+        return "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/$chrome Safari/537.36"
     }
 
     /** Original startup removes Chromium's embedded-WebView identifiers (z8.f -> b4.i). */

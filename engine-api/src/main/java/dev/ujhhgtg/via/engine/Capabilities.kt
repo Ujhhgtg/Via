@@ -22,4 +22,5 @@ data class Capabilities(
     val translucentPages: Boolean = true,
     /** WebExtensions can be installed. */
     val webExtensions: Boolean = false,
+    val safeBrowsing: Boolean = true,
 )
