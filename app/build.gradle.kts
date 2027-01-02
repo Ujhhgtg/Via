@@ -17,8 +17,8 @@ android {
         applicationId = "dev.ujhhgtg.via"
         minSdk = 29
         targetSdk = 37
-        versionCode = 20261227
-        versionName = "7.7.0-r1"
+        versionCode = 20270102
+        versionName = "7.7.0-r2"
     }
 
     compileOptions {
